@@ -39,3 +39,44 @@ WHERE user_id = $1 AND created_at >= date_trunc('day', NOW());
 UPDATE validations
 SET status = $2, step = $3, updated_at = NOW()
 WHERE id = $1;
+
+-- name: UpdateValidationProgress :exec
+-- Worker writes step + JSONB documents as pipeline stages complete.
+-- NULL params leave the existing column value untouched (COALESCE).
+UPDATE validations
+SET status = @status::text,
+    step  = @step::text,
+    queries = COALESCE(sqlc.narg('queries')::jsonb, queries),
+    subreddits = COALESCE(sqlc.narg('subreddits')::jsonb, subreddits),
+    result = COALESCE(sqlc.narg('result')::jsonb, result),
+    summary = COALESCE(sqlc.narg('summary')::jsonb, summary),
+    error = COALESCE(sqlc.narg('error')::text, error),
+    updated_at = NOW()
+WHERE id = @id::text;
+
+-- ---- Fetch cache (PRD v3.1 section 5: cache hit = zero credits) ----
+
+-- name: GetFetchCache :one
+SELECT response, blocked, fetched_at
+FROM fetch_cache
+WHERE request_hash = $1::text AND expires_at > NOW();
+
+-- name: PutFetchCache :exec
+INSERT INTO fetch_cache (request_hash, endpoint, params, response, blocked, fetched_at, expires_at)
+VALUES ($1, $2, $3, $4, $5, NOW(), $6)
+ON CONFLICT (request_hash) DO UPDATE
+SET response = EXCLUDED.response,
+    blocked = EXCLUDED.blocked,
+    fetched_at = NOW(),
+    expires_at = EXCLUDED.expires_at;
+
+-- ---- Usage accounting (budget + circuit breaker input) ----
+
+-- name: InsertFetchUsage :exec
+INSERT INTO fetch_usage (validation_id, endpoint, cached, blocked, status_code, latency_ms)
+VALUES ($1, $2, $3, $4, $5, $6);
+
+-- name: CountMonthlyBilledCalls :one
+-- Circuit breaker input: non-cached (billed) calls this calendar month.
+SELECT COUNT(*) FROM fetch_usage
+WHERE cached = FALSE AND created_at >= date_trunc('month', NOW());
