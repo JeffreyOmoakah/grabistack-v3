@@ -128,3 +128,12 @@ SELECT * FROM validations WHERE id = ANY($1::text[]) AND status = 'completed';
 INSERT INTO comparisons (user_id, validation_a_id, validation_b_id)
 VALUES ($1, $2, $3)
 RETURNING *;
+
+-- name: FindUserByPolarCustomerID :one
+SELECT * FROM users WHERE polar_customer_id = $1;
+
+-- name: FindUserByEmail :one
+SELECT * FROM users WHERE email = $1;
+
+-- name: DeleteWebhookEvent :exec
+DELETE FROM webhook_events WHERE id = $1;

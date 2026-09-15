@@ -127,6 +127,53 @@ func (q *Queries) CreateValidation(ctx context.Context, arg CreateValidationPara
 	return i, err
 }
 
+const deleteWebhookEvent = `-- name: DeleteWebhookEvent :exec
+DELETE FROM webhook_events WHERE id = $1
+`
+
+func (q *Queries) DeleteWebhookEvent(ctx context.Context, id string) error {
+	_, err := q.db.Exec(ctx, deleteWebhookEvent, id)
+	return err
+}
+
+const findUserByEmail = `-- name: FindUserByEmail :one
+SELECT id, clerk_id, email, subscription, polar_customer_id, created_at, updated_at FROM users WHERE email = $1
+`
+
+func (q *Queries) FindUserByEmail(ctx context.Context, email string) (User, error) {
+	row := q.db.QueryRow(ctx, findUserByEmail, email)
+	var i User
+	err := row.Scan(
+		&i.ID,
+		&i.ClerkID,
+		&i.Email,
+		&i.Subscription,
+		&i.PolarCustomerID,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const findUserByPolarCustomerID = `-- name: FindUserByPolarCustomerID :one
+SELECT id, clerk_id, email, subscription, polar_customer_id, created_at, updated_at FROM users WHERE polar_customer_id = $1
+`
+
+func (q *Queries) FindUserByPolarCustomerID(ctx context.Context, polarCustomerID pgtype.Text) (User, error) {
+	row := q.db.QueryRow(ctx, findUserByPolarCustomerID, polarCustomerID)
+	var i User
+	err := row.Scan(
+		&i.ID,
+		&i.ClerkID,
+		&i.Email,
+		&i.Subscription,
+		&i.PolarCustomerID,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const getFetchCache = `-- name: GetFetchCache :one
 
 SELECT response, blocked, fetched_at

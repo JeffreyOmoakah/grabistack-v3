@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/JeffreyOmoakah/grabistack-v3/internal/adapters/postgresql/sqlc"
+	"github.com/JeffreyOmoakah/grabistack-v3/internal/billing"
 	"github.com/JeffreyOmoakah/grabistack-v3/internal/reddit"
 )
 
@@ -230,4 +231,30 @@ func (d *DBStore) Tallies(ctx context.Context, validationID string) (cached, blo
 	}
 	blocked, err = d.q.CountUsageByValidationBlocked(ctx, pgtype.Text{String: validationID, Valid: true})
 	return cached, blocked, err
+}
+
+// ---- billing.Store adapter ----
+
+// FindUserByPolarCustomerID resolves a Polar customer to a linked user.
+func (s *Store_) FindUserByPolarCustomerID(ctx context.Context, polarCustomerID string) (billing.LinkedUser, error) {
+	row, err := s.q.FindUserByPolarCustomerID(ctx, pgtype.Text{String: polarCustomerID, Valid: true})
+	if err != nil {
+		return billing.LinkedUser{}, err
+	}
+	return billing.LinkedUser{ID: row.ID}, nil
+}
+
+// FindUserByEmail resolves an email to a user (pre-link webhook path).
+func (s *Store_) FindUserByEmail(ctx context.Context, email string) (billing.LinkedUser, error) {
+	row, err := s.q.FindUserByEmail(ctx, email)
+	if err != nil {
+		return billing.LinkedUser{}, err
+	}
+	return billing.LinkedUser{ID: row.ID}, nil
+}
+
+// DeleteWebhookEvent rolls back idempotency so a failed apply can be
+// retried by Polar's redelivery.
+func (s *Store_) DeleteWebhookEvent(ctx context.Context, id string) error {
+	return s.q.DeleteWebhookEvent(ctx, id)
 }
