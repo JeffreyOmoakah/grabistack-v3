@@ -350,7 +350,7 @@ func (s *Service) scoreComments(ctx context.Context, idea string, comments []Sco
 		end := min(start+batchSize, len(comments))
 		batch := comments[start:end]
 
-		raw, _, err := s.llm.CompleteJSON(ctx, scoringSystem, scoringUser(idea, batch), 2048)
+		raw, _, err := s.llm.CompleteJSON(ctx, scoringSystem, scoringUser(idea, batch), 4096)
 		if err != nil {
 			return nil, err
 		}

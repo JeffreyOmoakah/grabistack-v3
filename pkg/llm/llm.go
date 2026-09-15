@@ -127,6 +127,22 @@ func truncate(s string, n int) string {
 	return s[:n] + "..."
 }
 
+// isTransientJSONValidationError reports whether an APIError is the provider
+// rejecting its OWN sampled output (OpenAI-compatible code
+// "json_validate_failed", observed on Groq gpt-oss-20b). It is not a malformed
+// request: the identical payload succeeds on resample — a common cause is a
+// reasoning model burning the completion budget on hidden reasoning and
+// returning empty/unparseable content (Groq then reports an empty
+// failed_generation). Treating it as a permanent 4xx kills otherwise-fine
+// runs; resampling usually succeeds, and widening max_tokens reduces it.
+func isTransientJSONValidationError(err error) bool {
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusBadRequest {
+		return false
+	}
+	return strings.Contains(apiErr.Body, "json_validate_failed")
+}
+
 // CompleteJSON sends the messages and returns the model's content parsed as
 // JSON. When the provider honors JSON mode the response is clean; otherwise
 // the first JSON object is extracted from the text (reasoning models pad
@@ -175,6 +191,11 @@ func (c *Client) CompleteJSON(ctx context.Context, system, user string, maxToken
 					continue
 				}
 				return nil, usage, fmt.Errorf("llm: rate limit persists after cooldown (prompt likely exceeds the window): %w", err)
+			}
+			if isTransientJSONValidationError(err) {
+				// Provider rejected its own output: resample, don't fail the run.
+				lastErr = err
+				continue
 			}
 			if errors.As(err, &apiErr) && apiErr.StatusCode >= 400 && apiErr.StatusCode < 500 {
 				return nil, usage, err // our request is wrong; retrying won't fix it
