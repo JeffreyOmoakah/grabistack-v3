@@ -1,0 +1,7 @@
+# Local secrets and agent config — never commit.
+.env
+.env.*
+!.env.example
+opencode.json
+.DS_Store
+.freebuff/
