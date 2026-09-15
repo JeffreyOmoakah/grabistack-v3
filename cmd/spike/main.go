@@ -65,14 +65,17 @@ func main() {
 		{
 			name: "03_search_comments_alternative",
 			path: "/search-comments",
-			body: map[string]any{"query": *idea + " alternative", "sort": "top", "time": "year", "limit": 100, "pages": 3},
+			// Broad keyword terms beat literal-idea phrasing: the primary query
+			// with the exact idea text often returns 0 items. Phase 2's LLM
+			// query expansion exists precisely to produce queries like these.
+			body: map[string]any{"query": "bookkeeping", "sort": "relevance", "time": "all", "limit": 100, "pages": 3},
 		},
 		{
 			name: "04_search_posts",
 			path: "/search",
 			body: map[string]any{"query": *idea, "sort": "relevance", "time": "year", "limit": 50, "pages": 2},
 		},
-		// /community-details is filled in below from the top resolved community.
+		// /community-details is appended below from the top resolved community.
 	}
 
 	client := &http.Client{Timeout: 60 * time.Second}
@@ -80,11 +83,11 @@ func main() {
 	var topSubreddit string
 	var saved []string
 
-	for i, c := range calls {
-		if c.name == "" {
-			continue
-		}
-		fmt.Printf("[%d/5] POST %s ... ", i+1, c.path)
+	// Walk by index (not range): the community-details call is appended
+	// after /search-communities resolves, and range would freeze len(calls).
+	for i := 0; i < len(calls); i++ {
+		c := calls[i]
+		fmt.Printf("[%d] POST %s ... ", i+1, c.path)
 		raw, status, err := doPost(client, base+c.path, key, c.body)
 		if err != nil {
 			fmt.Println("FAILED")
@@ -142,15 +145,13 @@ func main() {
 			fmt.Printf("  top posts: %s\n", joinTitles(probe.Items, 5))
 		}
 
-		// After the community search resolves, splice in the details call.
+		// After the community search resolves, append the details call.
 		if c.path == "/search-communities" && topSubreddit != "" {
-			calls = append(calls[:i+1:i+1], calls[i+1:]...) // keep append-safe
-			details := call{
+			calls = append(calls, call{
 				name: "05_community_details",
 				path: "/community-details",
 				body: map[string]any{"subreddit": topSubreddit},
-			}
-			calls = append(calls, details)
+			})
 		}
 	}
 
