@@ -18,9 +18,10 @@ const userKey ctxKey = "auth.user"
 
 // User is the resolved identity on the request context.
 type User struct {
-	ID      string // internal users.id — the only ID foreign keys care about
-	Email   string
-	ClerkID string
+	ID           string // internal users.id — the only ID foreign keys care about
+	Email        string
+	ClerkID      string
+	Subscription string // free | pro | team — resolved at upsert time (Phase 5)
 }
 
 // FromContext returns the authenticated user, or nil for anonymous.
@@ -30,9 +31,10 @@ func FromContext(ctx context.Context) *User {
 }
 
 // UserSyncer upserts the user row on every authenticated request and
-// resolves the internal ID (PRD §4.2: linked via clerk_id).
+// resolves the internal ID and current subscription (PRD §4.2: linked via
+// clerk_id; §4.3: the subscription the Polar webhook wrote).
 type UserSyncer interface {
-	UpsertUser(ctx context.Context, clerkID, email string) (id string, err error)
+	UpsertUser(ctx context.Context, clerkID, email string) (User, error)
 }
 
 // Middleware returns the shared-secret gate. When sharedSecret is empty the
@@ -50,12 +52,14 @@ func Middleware(sharedSecret string, users UserSyncer) func(http.Handler) http.H
 					return
 				}
 				log.Println("auth: WARNING — running without API_SHARED_SECRET; dev identity accepted for", devID)
-				id, err := users.UpsertUser(r.Context(), devID, r.Header.Get("X-Dev-User-Email"))
+				u, err := users.UpsertUser(r.Context(), devID, r.Header.Get("X-Dev-User-Email"))
 				if err != nil {
 					writeError(w, http.StatusInternalServerError, "user sync failed")
 					return
 				}
-				next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), userKey, &User{ID: id, ClerkID: devID, Email: r.Header.Get("X-Dev-User-Email")})))
+				u.ClerkID = devID
+				u.Email = r.Header.Get("X-Dev-User-Email")
+				next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), userKey, &u)))
 				return
 			}
 
@@ -74,14 +78,16 @@ func Middleware(sharedSecret string, users UserSyncer) func(http.Handler) http.H
 			}
 			email := r.Header.Get("X-User-Email")
 
-			id, err := users.UpsertUser(r.Context(), clerkID, email)
+			u, err := users.UpsertUser(r.Context(), clerkID, email)
 			if err != nil {
 				log.Printf("auth: user sync failed for %s: %v", clerkID, err)
 				writeError(w, http.StatusInternalServerError, "user sync failed")
 				return
 			}
+			u.Email = email
+			u.ClerkID = clerkID
 
-			ctx := context.WithValue(r.Context(), userKey, &User{ID: id, Email: email, ClerkID: clerkID})
+			ctx := context.WithValue(r.Context(), userKey, &u)
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}

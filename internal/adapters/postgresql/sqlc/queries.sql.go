@@ -58,6 +58,18 @@ func (q *Queries) CountValidationsByUser(ctx context.Context, userID string) (in
 	return count, err
 }
 
+const countValidationsByUserThisMonth = `-- name: CountValidationsByUserThisMonth :one
+SELECT COUNT(*) FROM validations
+WHERE user_id = $1 AND created_at >= date_trunc('month', NOW())
+`
+
+func (q *Queries) CountValidationsByUserThisMonth(ctx context.Context, userID string) (int64, error) {
+	row := q.db.QueryRow(ctx, countValidationsByUserThisMonth, userID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countValidationsByUserToday = `-- name: CountValidationsByUserToday :one
 SELECT COUNT(*) FROM validations
 WHERE user_id = $1 AND created_at >= date_trunc('day', NOW())
@@ -115,6 +127,53 @@ func (q *Queries) CreateValidation(ctx context.Context, arg CreateValidationPara
 	return i, err
 }
 
+const deleteWebhookEvent = `-- name: DeleteWebhookEvent :exec
+DELETE FROM webhook_events WHERE id = $1
+`
+
+func (q *Queries) DeleteWebhookEvent(ctx context.Context, id string) error {
+	_, err := q.db.Exec(ctx, deleteWebhookEvent, id)
+	return err
+}
+
+const findUserByEmail = `-- name: FindUserByEmail :one
+SELECT id, clerk_id, email, subscription, polar_customer_id, created_at, updated_at FROM users WHERE email = $1
+`
+
+func (q *Queries) FindUserByEmail(ctx context.Context, email string) (User, error) {
+	row := q.db.QueryRow(ctx, findUserByEmail, email)
+	var i User
+	err := row.Scan(
+		&i.ID,
+		&i.ClerkID,
+		&i.Email,
+		&i.Subscription,
+		&i.PolarCustomerID,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const findUserByPolarCustomerID = `-- name: FindUserByPolarCustomerID :one
+SELECT id, clerk_id, email, subscription, polar_customer_id, created_at, updated_at FROM users WHERE polar_customer_id = $1
+`
+
+func (q *Queries) FindUserByPolarCustomerID(ctx context.Context, polarCustomerID pgtype.Text) (User, error) {
+	row := q.db.QueryRow(ctx, findUserByPolarCustomerID, polarCustomerID)
+	var i User
+	err := row.Scan(
+		&i.ID,
+		&i.ClerkID,
+		&i.Email,
+		&i.Subscription,
+		&i.PolarCustomerID,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const getFetchCache = `-- name: GetFetchCache :one
 
 SELECT response, blocked, fetched_at
@@ -142,6 +201,25 @@ SELECT id, clerk_id, email, subscription, polar_customer_id, created_at, updated
 
 func (q *Queries) GetUserByClerkID(ctx context.Context, clerkID string) (User, error) {
 	row := q.db.QueryRow(ctx, getUserByClerkID, clerkID)
+	var i User
+	err := row.Scan(
+		&i.ID,
+		&i.ClerkID,
+		&i.Email,
+		&i.Subscription,
+		&i.PolarCustomerID,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const getUserByID = `-- name: GetUserByID :one
+SELECT id, clerk_id, email, subscription, polar_customer_id, created_at, updated_at FROM users WHERE id = $1
+`
+
+func (q *Queries) GetUserByID(ctx context.Context, id string) (User, error) {
+	row := q.db.QueryRow(ctx, getUserByID, id)
 	var i User
 	err := row.Scan(
 		&i.ID,
@@ -222,6 +300,87 @@ func (q *Queries) GetValidationPublic(ctx context.Context, id string) (Validatio
 	return i, err
 }
 
+const getValidationWithUser = `-- name: GetValidationWithUser :one
+SELECT v.id, v.user_id, v.parent_id, v.idea, v.context, v.status, v.step, v.depth, v.queries, v.subreddits, v.result, v.summary, v.delta, v.error, v.fetch_calls, v.fetch_cached, v.created_at, v.updated_at, u.subscription AS user_subscription FROM validations v
+JOIN users u ON u.id = v.user_id
+WHERE v.id = $1
+`
+
+type GetValidationWithUserRow struct {
+	ID               string             `json:"id"`
+	UserID           string             `json:"user_id"`
+	ParentID         pgtype.Text        `json:"parent_id"`
+	Idea             string             `json:"idea"`
+	Context          pgtype.Text        `json:"context"`
+	Status           string             `json:"status"`
+	Step             pgtype.Text        `json:"step"`
+	Depth            string             `json:"depth"`
+	Queries          []byte             `json:"queries"`
+	Subreddits       []byte             `json:"subreddits"`
+	Result           []byte             `json:"result"`
+	Summary          []byte             `json:"summary"`
+	Delta            []byte             `json:"delta"`
+	Error            pgtype.Text        `json:"error"`
+	FetchCalls       int32              `json:"fetch_calls"`
+	FetchCached      int32              `json:"fetch_cached"`
+	CreatedAt        pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt        pgtype.Timestamptz `json:"updated_at"`
+	UserSubscription string             `json:"user_subscription"`
+}
+
+// Join for tier resolution on re-validation ownership checks.
+func (q *Queries) GetValidationWithUser(ctx context.Context, id string) (GetValidationWithUserRow, error) {
+	row := q.db.QueryRow(ctx, getValidationWithUser, id)
+	var i GetValidationWithUserRow
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.ParentID,
+		&i.Idea,
+		&i.Context,
+		&i.Status,
+		&i.Step,
+		&i.Depth,
+		&i.Queries,
+		&i.Subreddits,
+		&i.Result,
+		&i.Summary,
+		&i.Delta,
+		&i.Error,
+		&i.FetchCalls,
+		&i.FetchCached,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.UserSubscription,
+	)
+	return i, err
+}
+
+const insertComparison = `-- name: InsertComparison :one
+INSERT INTO comparisons (user_id, validation_a_id, validation_b_id)
+VALUES ($1, $2, $3)
+RETURNING id, user_id, validation_a_id, validation_b_id, created_at
+`
+
+type InsertComparisonParams struct {
+	UserID        string `json:"user_id"`
+	ValidationAID string `json:"validation_a_id"`
+	ValidationBID string `json:"validation_b_id"`
+}
+
+func (q *Queries) InsertComparison(ctx context.Context, arg InsertComparisonParams) (Comparison, error) {
+	row := q.db.QueryRow(ctx, insertComparison, arg.UserID, arg.ValidationAID, arg.ValidationBID)
+	var i Comparison
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.ValidationAID,
+		&i.ValidationBID,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const insertFetchUsage = `-- name: InsertFetchUsage :exec
 
 INSERT INTO fetch_usage (validation_id, endpoint, cached, blocked, status_code, latency_ms)
@@ -248,6 +407,66 @@ func (q *Queries) InsertFetchUsage(ctx context.Context, arg InsertFetchUsagePara
 		arg.LatencyMs,
 	)
 	return err
+}
+
+const insertWebhookEvent = `-- name: InsertWebhookEvent :exec
+
+INSERT INTO webhook_events (id, provider) VALUES ($1, $2)
+ON CONFLICT (id) DO NOTHING
+`
+
+type InsertWebhookEventParams struct {
+	ID       string `json:"id"`
+	Provider string `json:"provider"`
+}
+
+// ---- Phase 5: billing, re-validation, comparison ----
+func (q *Queries) InsertWebhookEvent(ctx context.Context, arg InsertWebhookEventParams) error {
+	_, err := q.db.Exec(ctx, insertWebhookEvent, arg.ID, arg.Provider)
+	return err
+}
+
+const listCompletedByIDs = `-- name: ListCompletedByIDs :many
+SELECT id, user_id, parent_id, idea, context, status, step, depth, queries, subreddits, result, summary, delta, error, fetch_calls, fetch_cached, created_at, updated_at FROM validations WHERE id = ANY($1::text[]) AND status = 'completed'
+`
+
+func (q *Queries) ListCompletedByIDs(ctx context.Context, dollar_1 []string) ([]Validation, error) {
+	rows, err := q.db.Query(ctx, listCompletedByIDs, dollar_1)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Validation
+	for rows.Next() {
+		var i Validation
+		if err := rows.Scan(
+			&i.ID,
+			&i.UserID,
+			&i.ParentID,
+			&i.Idea,
+			&i.Context,
+			&i.Status,
+			&i.Step,
+			&i.Depth,
+			&i.Queries,
+			&i.Subreddits,
+			&i.Result,
+			&i.Summary,
+			&i.Delta,
+			&i.Error,
+			&i.FetchCalls,
+			&i.FetchCached,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listValidationsByUser = `-- name: ListValidationsByUser :many
@@ -331,6 +550,53 @@ func (q *Queries) PutFetchCache(ctx context.Context, arg PutFetchCacheParams) er
 		arg.Blocked,
 		arg.ExpiresAt,
 	)
+	return err
+}
+
+const setParent = `-- name: SetParent :exec
+UPDATE validations SET parent_id = $2, updated_at = NOW() WHERE id = $1
+`
+
+type SetParentParams struct {
+	ID       string      `json:"id"`
+	ParentID pgtype.Text `json:"parent_id"`
+}
+
+func (q *Queries) SetParent(ctx context.Context, arg SetParentParams) error {
+	_, err := q.db.Exec(ctx, setParent, arg.ID, arg.ParentID)
+	return err
+}
+
+const setUserSubscription = `-- name: SetUserSubscription :exec
+UPDATE users
+SET subscription = $2,
+    polar_customer_id = COALESCE(NULLIF($3::text, ''), polar_customer_id),
+    updated_at = NOW()
+WHERE id = $1
+`
+
+type SetUserSubscriptionParams struct {
+	ID           string `json:"id"`
+	Subscription string `json:"subscription"`
+	Column3      string `json:"column_3"`
+}
+
+func (q *Queries) SetUserSubscription(ctx context.Context, arg SetUserSubscriptionParams) error {
+	_, err := q.db.Exec(ctx, setUserSubscription, arg.ID, arg.Subscription, arg.Column3)
+	return err
+}
+
+const updateValidationDelta = `-- name: UpdateValidationDelta :exec
+UPDATE validations SET delta = $2, updated_at = NOW() WHERE id = $1
+`
+
+type UpdateValidationDeltaParams struct {
+	ID    string `json:"id"`
+	Delta []byte `json:"delta"`
+}
+
+func (q *Queries) UpdateValidationDelta(ctx context.Context, arg UpdateValidationDeltaParams) error {
+	_, err := q.db.Exec(ctx, updateValidationDelta, arg.ID, arg.Delta)
 	return err
 }
 

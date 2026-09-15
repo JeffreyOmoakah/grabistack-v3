@@ -94,3 +94,52 @@ SELECT COUNT(*) FROM fetch_usage WHERE validation_id = $1 AND cached = TRUE;
 
 -- name: CountUsageByValidationBlocked :one
 SELECT COUNT(*) FROM fetch_usage WHERE validation_id = $1 AND blocked = TRUE;
+
+-- ---- Phase 5: billing, re-validation, comparison ----
+
+-- name: InsertWebhookEvent :exec
+INSERT INTO webhook_events (id, provider) VALUES ($1, $2)
+ON CONFLICT (id) DO NOTHING;
+
+-- name: GetUserByID :one
+SELECT * FROM users WHERE id = $1;
+
+-- name: SetUserSubscription :exec
+UPDATE users
+SET subscription = $2,
+    polar_customer_id = COALESCE(NULLIF($3::text, ''), polar_customer_id),
+    updated_at = NOW()
+WHERE id = $1;
+
+-- name: CountValidationsByUserThisMonth :one
+SELECT COUNT(*) FROM validations
+WHERE user_id = $1 AND created_at >= date_trunc('month', NOW());
+
+-- name: GetValidationWithUser :one
+-- Join for tier resolution on re-validation ownership checks.
+SELECT v.*, u.subscription AS user_subscription FROM validations v
+JOIN users u ON u.id = v.user_id
+WHERE v.id = $1;
+
+-- name: ListCompletedByIDs :many
+SELECT * FROM validations WHERE id = ANY($1::text[]) AND status = 'completed';
+
+-- name: InsertComparison :one
+INSERT INTO comparisons (user_id, validation_a_id, validation_b_id)
+VALUES ($1, $2, $3)
+RETURNING *;
+
+-- name: FindUserByPolarCustomerID :one
+SELECT * FROM users WHERE polar_customer_id = $1;
+
+-- name: FindUserByEmail :one
+SELECT * FROM users WHERE email = $1;
+
+-- name: DeleteWebhookEvent :exec
+DELETE FROM webhook_events WHERE id = $1;
+
+-- name: UpdateValidationDelta :exec
+UPDATE validations SET delta = $2, updated_at = NOW() WHERE id = $1;
+
+-- name: SetParent :exec
+UPDATE validations SET parent_id = $2, updated_at = NOW() WHERE id = $1;

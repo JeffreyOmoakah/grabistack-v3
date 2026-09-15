@@ -70,17 +70,20 @@ func (s *scriptedLLM) CompleteJSON(ctx context.Context, system, user string, max
 }
 
 type fakeStore struct {
-	mu       sync.Mutex
-	steps    []string
-	statuses map[string]string
-	progress map[string]string
-	result   json.RawMessage
-	summary  json.RawMessage
-	failed   string
+	mu        sync.Mutex
+	steps     []string
+	statuses  map[string]string
+	progress  map[string]string
+	result    json.RawMessage
+	summary   json.RawMessage
+	delta     json.RawMessage
+	parentOf  map[string]string
+	publicRow sqlc.Validation
+	failed    string
 }
 
 func newFakeStore() *fakeStore {
-	return &fakeStore{statuses: map[string]string{}, progress: map[string]string{}}
+	return &fakeStore{statuses: map[string]string{}, progress: map[string]string{}, parentOf: map[string]string{}}
 }
 
 func (f *fakeStore) CreateValidation(ctx context.Context, userID, idea, ideaContext, depth string) (sqlc.Validation, error) {
@@ -90,13 +93,51 @@ func (f *fakeStore) GetValidation(ctx context.Context, id, userID string) (sqlc.
 	return sqlc.Validation{}, nil
 }
 func (f *fakeStore) GetPublicValidation(ctx context.Context, id string) (sqlc.Validation, error) {
-	return sqlc.Validation{}, nil
+	return f.publicRow, nil
 }
 func (f *fakeStore) ListByUser(ctx context.Context, userID string, limit, offset int32) ([]sqlc.Validation, error) {
 	return nil, nil
 }
 func (f *fakeStore) CountByUserToday(ctx context.Context, userID string) (int64, error) {
 	return 0, nil
+}
+
+func (f *fakeStore) CountByUserThisMonth(ctx context.Context, userID string) (int64, error) {
+	return 0, nil
+}
+
+func (f *fakeStore) GetUserByID(ctx context.Context, id string) (sqlc.User, error) {
+	return sqlc.User{}, nil
+}
+
+func (f *fakeStore) SetUserSubscription(ctx context.Context, userID, subscription string, polarCustomerID *string) error {
+	return nil
+}
+
+func (f *fakeStore) RecordWebhookEvent(ctx context.Context, id, provider string) error {
+	return nil
+}
+
+func (f *fakeStore) GetValidationWithUser(ctx context.Context, id string) (sqlc.GetValidationWithUserRow, error) {
+	return sqlc.GetValidationWithUserRow{}, nil
+}
+
+func (f *fakeStore) ListCompletedByIDs(ctx context.Context, ids []string) ([]sqlc.Validation, error) {
+	return nil, nil
+}
+
+func (f *fakeStore) InsertComparison(ctx context.Context, userID, aID, bID string) (sqlc.Comparison, error) {
+	return sqlc.Comparison{}, nil
+}
+
+func (f *fakeStore) SetParent(ctx context.Context, childID, parentID string) error {
+	f.parentOf[childID] = parentID
+	return nil
+}
+
+func (f *fakeStore) UpdateValidationDelta(ctx context.Context, id string, delta json.RawMessage) error {
+	f.delta = delta
+	return nil
 }
 func (f *fakeStore) CountMonthlyBilledCalls(ctx context.Context) (int64, error) { return 0, nil }
 func (f *fakeStore) UpsertUser(ctx context.Context, clerkID, email string) (sqlc.User, error) {

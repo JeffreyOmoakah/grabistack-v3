@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/JeffreyOmoakah/grabistack-v3/internal/adapters/postgresql/sqlc"
+	"github.com/JeffreyOmoakah/grabistack-v3/internal/billing"
 	"github.com/JeffreyOmoakah/grabistack-v3/internal/reddit"
 )
 
@@ -31,6 +32,15 @@ type Store interface {
 	UpdateProgress(ctx context.Context, id, status, step string, queries, subreddits, result, summary json.RawMessage, errMsg *string) error
 	CountMonthlyBilledCalls(ctx context.Context) (int64, error)
 	UpsertUser(ctx context.Context, clerkID, email string) (sqlc.User, error)
+	GetUserByID(ctx context.Context, id string) (sqlc.User, error)
+	SetUserSubscription(ctx context.Context, userID, subscription string, polarCustomerID *string) error
+	RecordWebhookEvent(ctx context.Context, id, provider string) error
+	CountByUserThisMonth(ctx context.Context, userID string) (int64, error)
+	GetValidationWithUser(ctx context.Context, id string) (sqlc.GetValidationWithUserRow, error)
+	ListCompletedByIDs(ctx context.Context, ids []string) ([]sqlc.Validation, error)
+	UpdateValidationDelta(ctx context.Context, id string, delta json.RawMessage) error
+	SetParent(ctx context.Context, childID, parentID string) error
+	InsertComparison(ctx context.Context, userID, aID, bID string) (sqlc.Comparison, error)
 }
 
 // NewPool opens the application connection pool. The schema is migrated at
@@ -116,6 +126,52 @@ func (s *Store_) UpsertUser(ctx context.Context, clerkID, email string) (sqlc.Us
 	return s.q.UpsertUser(ctx, sqlc.UpsertUserParams{ClerkID: clerkID, Email: email})
 }
 
+func (s *Store_) GetUserByID(ctx context.Context, id string) (sqlc.User, error) {
+	return s.q.GetUserByID(ctx, id)
+}
+
+func (s *Store_) SetUserSubscription(ctx context.Context, userID, subscription string, polarCustomerID *string) error {
+	// sqlc renders COALESCE($3::text, ...) as an unnamed third param; nil
+	// pointer maps to SQL NULL so the existing customer id is preserved.
+	p := sqlc.SetUserSubscriptionParams{ID: userID, Subscription: subscription}
+	if polarCustomerID != nil {
+		p.Column3 = *polarCustomerID
+	}
+	return s.q.SetUserSubscription(ctx, p)
+}
+
+func (s *Store_) RecordWebhookEvent(ctx context.Context, id, provider string) error {
+	return s.q.InsertWebhookEvent(ctx, sqlc.InsertWebhookEventParams{ID: id, Provider: provider})
+}
+
+func (s *Store_) CountByUserThisMonth(ctx context.Context, userID string) (int64, error) {
+	return s.q.CountValidationsByUserThisMonth(ctx, userID)
+}
+
+func (s *Store_) GetValidationWithUser(ctx context.Context, id string) (sqlc.GetValidationWithUserRow, error) {
+	row, err := s.q.GetValidationWithUser(ctx, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return row, ErrNotFound
+	}
+	return row, err
+}
+
+func (s *Store_) ListCompletedByIDs(ctx context.Context, ids []string) ([]sqlc.Validation, error) {
+	return s.q.ListCompletedByIDs(ctx, ids)
+}
+
+func (s *Store_) InsertComparison(ctx context.Context, userID, aID, bID string) (sqlc.Comparison, error) {
+	return s.q.InsertComparison(ctx, sqlc.InsertComparisonParams{UserID: userID, ValidationAID: aID, ValidationBID: bID})
+}
+
+// pgTextPtr maps a Go string pointer to pgtype.Text (nil → invalid).
+func pgTextPtr(s *string) pgtype.Text {
+	if s == nil {
+		return pgtype.Text{}
+	}
+	return pgtype.Text{String: *s, Valid: true}
+}
+
 // ---- reddit.CacheStore + reddit.UsageRecorder adapters (DB-backed) ----
 
 // DBStore bridges sqlc rows to the reddit package's cache and usage
@@ -177,4 +233,40 @@ func (d *DBStore) Tallies(ctx context.Context, validationID string) (cached, blo
 	}
 	blocked, err = d.q.CountUsageByValidationBlocked(ctx, pgtype.Text{String: validationID, Valid: true})
 	return cached, blocked, err
+}
+
+// ---- billing.Store adapter ----
+
+// FindUserByPolarCustomerID resolves a Polar customer to a linked user.
+func (s *Store_) FindUserByPolarCustomerID(ctx context.Context, polarCustomerID string) (billing.LinkedUser, error) {
+	row, err := s.q.FindUserByPolarCustomerID(ctx, pgtype.Text{String: polarCustomerID, Valid: true})
+	if err != nil {
+		return billing.LinkedUser{}, err
+	}
+	return billing.LinkedUser{ID: row.ID}, nil
+}
+
+// FindUserByEmail resolves an email to a user (pre-link webhook path).
+func (s *Store_) FindUserByEmail(ctx context.Context, email string) (billing.LinkedUser, error) {
+	row, err := s.q.FindUserByEmail(ctx, email)
+	if err != nil {
+		return billing.LinkedUser{}, err
+	}
+	return billing.LinkedUser{ID: row.ID}, nil
+}
+
+// DeleteWebhookEvent rolls back idempotency so a failed apply can be
+// retried by Polar's redelivery.
+func (s *Store_) DeleteWebhookEvent(ctx context.Context, id string) error {
+	return s.q.DeleteWebhookEvent(ctx, id)
+}
+
+// UpdateValidationDelta persists the Phase 5 delta document.
+func (s *Store_) UpdateValidationDelta(ctx context.Context, id string, delta json.RawMessage) error {
+	return s.q.UpdateValidationDelta(ctx, sqlc.UpdateValidationDeltaParams{ID: id, Delta: delta})
+}
+
+// SetParent links a re-validation child to its parent (PRD §4.5).
+func (s *Store_) SetParent(ctx context.Context, childID, parentID string) error {
+	return s.q.SetParent(ctx, sqlc.SetParentParams{ID: childID, ParentID: pgtype.Text{String: parentID, Valid: true}})
 }

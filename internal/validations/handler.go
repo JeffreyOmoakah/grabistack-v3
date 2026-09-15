@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/JeffreyOmoakah/grabistack-v3/internal/auth"
+	"github.com/JeffreyOmoakah/grabistack-v3/internal/billing"
 )
 
 // HandlerConfig carries the operational knobs the handlers need.
@@ -54,9 +55,132 @@ func (h *Handlers) RegisterPublic(r Router) {
 // active on this mux).
 func (h *Handlers) RegisterPrivate(r Router) {
 	r.Post("/validations", h.create)
+	r.Post("/validations/{id}/revalidate", h.revalidate)
+	r.Post("/compare", h.compare)
 	r.Get("/validations/{id}", h.status)
 	r.Get("/dashboard/validations", h.dashboard)
 	r.Get("/me", h.me)
+}
+
+// ---- POST /v1/validations/{id}/revalidate ----
+
+// sinceWindow picks the coarsest FetchLayer time enum covering the gap
+// since the parent run (PRD §4.5 fallback for enum-only time filters).
+func sinceWindow(parent time.Time, now time.Time) string {
+	days := now.Sub(parent).Hours() / 24
+	switch {
+	case days <= 1:
+		return "day"
+	case days <= 7:
+		return "week"
+	case days <= 31:
+		return "month"
+	default:
+		return "year"
+	}
+}
+
+func (h *Handlers) revalidate(w http.ResponseWriter, r *http.Request) {
+	user := auth.FromContext(r.Context())
+	if user == nil {
+		writeErr(w, http.StatusUnauthorized, "unauthenticated")
+		return
+	}
+	id := r.PathValue("id")
+
+	// Re-validation is a paid feature (PRD §4.3: Pro and Team only).
+	if !billing.IsPaid(user.Subscription) {
+		writeErr(w, http.StatusForbidden, "Re-validation is a Pro feature — upgrade to check an idea for new discussions.")
+		return
+	}
+
+	// Ownership (INV-10: foreign IDs 404, never 403).
+	parent, err := h.store.GetValidation(r.Context(), id, user.ID)
+	if err != nil {
+		if errors.Is(err, ErrNotFound) {
+			writeErr(w, http.StatusNotFound, "validation not found")
+			return
+		}
+		writeErr(w, http.StatusInternalServerError, "lookup failed")
+		return
+	}
+	if parent.Status != StatusCompleted || len(parent.Summary) == 0 || string(parent.Summary) == "{}" {
+		writeErr(w, http.StatusConflict, "only completed validations can be re-checked")
+		return
+	}
+
+	// A re-validation consumes one slot of the tier's monthly quota
+	// (PRD §4.5: it spends a full fetch budget, so it is not free).
+	limits := billing.LimitsFor(user.Subscription)
+	used, err := h.store.CountByUserThisMonth(r.Context(), user.ID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "quota check failed")
+		return
+	}
+	if used >= limits.MonthlyValidations {
+		writeErr(w, http.StatusTooManyRequests, "You've hit this month's fair-use limit. It resets on the 1st — see /pricing if you need more.")
+		return
+	}
+
+	// Reused parent artifacts (no new LLM expansion).
+	var parentQueries QueriesResult
+	_ = json.Unmarshal(parent.Queries, &parentQueries)
+	if len(parentQueries.Queries) == 0 {
+		writeErr(w, http.StatusConflict, "parent run has no stored queries to reuse")
+		return
+	}
+
+	child, err := h.store.CreateValidation(r.Context(), user.ID, parent.Idea, parent.Context.String, limits.Depth)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "could not start re-validation")
+		return
+	}
+	if err := h.store.SetParent(r.Context(), child.ID, parent.ID); err != nil {
+		writeErr(w, http.StatusInternalServerError, "could not link re-validation")
+		return
+	}
+
+	// Circuit breaker still applies to re-validations (they spend credits).
+	if h.cfg.MonthlyCallCeiling > 0 {
+		billed, err := h.store.CountMonthlyBilledCalls(r.Context())
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, "spend check failed")
+			return
+		}
+		if billed >= h.cfg.MonthlyCallCeiling {
+			log.Printf("handler: CIRCUIT BREAKER tripped on revalidation (%d >= %d)", billed, h.cfg.MonthlyCallCeiling)
+			writeErr(w, http.StatusServiceUnavailable, "Service is at capacity right now. We're on it — try again soon.")
+			return
+		}
+	}
+
+	h.worker.Enqueue(Job{
+		ID:    child.ID,
+		Idea:  parent.Idea,
+		Depth: limits.Depth,
+		Revalidation: &RevalidationOpts{
+			ParentID:      parent.ID,
+			ParentRunAt:   parent.CreatedAt.Time,
+			Since:         sinceWindow(parent.CreatedAt.Time, h.nowFunc()),
+			ParentQueries: parentQueries.Queries,
+			ParentSubs:    parentSubreddits(parent.Subreddits),
+		},
+	})
+
+	writeJSON(w, http.StatusAccepted, createResponse{
+		ID:         child.ID,
+		Status:     StatusProcessing,
+		ReportURL:  "/reports/" + child.ID,
+		EtaSeconds: 40,
+		Depth:      limits.Depth,
+	})
+}
+
+// parentSubreddits decodes the stored subreddit list.
+func parentSubreddits(raw []byte) []string {
+	var subs []string
+	_ = json.Unmarshal(raw, &subs)
+	return subs
 }
 
 // ---- POST /v1/validations ----
@@ -101,19 +225,27 @@ func (h *Handlers) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Tier gating (PRD v3.1 §7): free = 1/day shallow. User record carries
-	// subscription; team/pro are Phase 5 billing, so every user is free-tier
-	// until Polar lands.
-	subscription := "free"
-	depth := "deep"
-	if subscription == "free" {
-		depth = "shallow"
+	// Tier gating (PRD v3.1 §4.3): free = 1/day shallow; pro = 100/mo deep;
+	// team = 400/mo deep. Subscription is owned by the Polar webhook.
+	limits := billing.LimitsFor(user.Subscription)
+	depth := limits.Depth
+	if billing.IsPaid(user.Subscription) {
+		used, err := h.store.CountByUserThisMonth(r.Context(), user.ID)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, "quota check failed")
+			return
+		}
+		if used >= limits.MonthlyValidations {
+			writeErr(w, http.StatusTooManyRequests, "You've hit this month's fair-use limit. It resets on the 1st — see /pricing if you need more.")
+			return
+		}
+	} else {
 		used, err := h.store.CountByUserToday(r.Context(), user.ID)
 		if err != nil {
 			writeErr(w, http.StatusInternalServerError, "quota check failed")
 			return
 		}
-		if used >= int64(h.cfg.FreeDailyLimit) {
+		if used >= limits.DailyValidations {
 			writeErr(w, http.StatusTooManyRequests, "You've used today's free validation. Upgrade to Pro for 100/month — see /pricing.")
 			return
 		}
