@@ -541,21 +541,23 @@ Phases are ordered so the riskiest unknown — real FetchLayer response quality 
 
 ### Phase 2 — Pipeline
 
-- [ ] `budget.go` — per-tier call ceiling, token handout, `fetch_usage` accounting
-- [ ] `cache.go` — request-hash cache with TTL
-- [ ] MiMo 2.5 client (`pkg/llm`)
-- [ ] Query expansion → community resolution → evidence fetch, with bounded concurrency
-- [ ] Heuristic prefilter + scorer + clustering (prefilter caps LLM-scored volume, see §5 step 4)
-- [ ] Report generation
-- [ ] End-to-end: one idea in, one report JSON out, measured cost printed — fetch calls **and LLM tokens**, not just calls
+- [x] `budget.go` — per-tier call ceiling, token handout, `fetch_usage` accounting — **live-verified: a shallow run spent exactly its 8-call ceiling, zero overspend**
+- [x] `cache.go` — request-hash cache with TTL
+- [x] LLM client (`pkg/llm`, OpenAI-compatible; works with Groq `openai/gpt-oss-20b`) — 429 TPM cooldown and real JSON mode added after live e2e caught both
+- [x] Query expansion → community resolution → evidence fetch, with bounded concurrency
+- [x] Heuristic prefilter + scorer + clustering (prefilter caps LLM-scored volume, see §5 step 4)
+- [x] Report generation
+- [x] End-to-end: one idea in, one report JSON out, measured cost printed — fetch calls **and LLM tokens**, not just calls
 
 ### Phase 3 — API surface
 
-- [ ] Clerk shared-secret middleware + user upsert — **not in this repo.** The Next.js proxy and demo mode are done in `web/`, but no Go code exists here. Port the middleware, user sync, and handler from the v2 codebase (or move it into this repo) before Phase 3 starts
-- [ ] `POST /v1/validations` + worker
-- [ ] `GET /v1/validations/{id}` status polling
-- [ ] `GET /v1/validations/{id}/report` (public)
-- [ ] Tier gating + spend circuit breaker
+- [x] Clerk shared-secret middleware + user upsert — ~~was "not in this repo"~~ built here now (`internal/auth`, constant-time compare + upsert); live e2e exercised the full proxy-header contract
+- [x] `POST /v1/validations` + worker (in-process per PRD v3.1 §7)
+- [x] `GET /v1/validations/{id}` status polling
+- [x] `GET /v1/validations/{id}/report` (public)
+- [x] Tier gating + spend circuit breaker — daily 429 and 503-at-ceiling both exercised live
+
+**Live e2e (2026-09-15):** "AI study planner for university students" → Moderate demand signal, 34 discussions, 8/8 shallow budget, `partial: true` on budget exhaustion, complete in ~85s including one 61s LLM rate-limit cooldown. Two real defects found and fixed. Details in `docs/design/phase-2-3/design.md` §14.
 
 ### Phase 4 — Frontend
 

@@ -1,6 +1,6 @@
 # Phase 2 + 3 — Validation Pipeline and API Surface
 
-> **Status:** Implemented on `feat/phase-2-3-pipeline-api`
+> **Status:** Implemented on `feat/phase-2-3-pipeline-api`; live end-to-end verified 2026-09-15 (see §14)
 
 ## 1. Executive summary
 
@@ -108,9 +108,24 @@ Fakes for Source and LLM make pipeline tests deterministic; httptest proves midd
 
 ## 12. Open questions
 
-- Does Groq's gpt-oss-20b honor response_format json_object on all prompts? (Fallback: strict JSON extraction from text.) Non-blocking.
-- Real FetchLayer evidence volume per deep run after the prefilter — measured in AC-6, feeds PRD §10 repricing. Non-blocking.
+- ~~Does Groq's gpt-oss-20b honor response_format json_object?~~ **Answered live:** yes — once we actually send it (§14, defect 2 was ours, not theirs).
+- Real FetchLayer evidence volume per deep run after the prefilter — shallow run scored 93 comments under 8 calls; deep-run volume still unmeasured. Feeds PRD §10 repricing. Non-blocking.
 
 ## 13. Out of scope
 
 Re-validation + delta, compare endpoints, Polar billing, multi-seat/Team, PDF export, scheduled monitoring (Phase 5/6).
+
+## 14. Live e2e findings (2026-09-15)
+
+One real run through the full stack: dockerized Postgres on :5433, real FetchLayer key, Groq `openai/gpt-oss-20b`, idea "AI study planner for university students". Boot applied migrations (idempotent on re-boot, AC-5). Complete in ~85s.
+
+**Result quality.** Demand signal **Moderate**, 34 discussions, clusters: pain 2 / request 16 / awareness 2, coherent key findings (students track assignments in spreadsheets/Notion; want calendar integration) and a grounded summary. The evidence→report loop works on the first try.
+
+**Cost observance (INV-1).** Exactly 8 billed calls = the shallow ceiling: 1 `/search`, 1 `/search-communities`, 6 `/search-comments`; 0 cached, 0 blocked. Zero overspend. Run finished `partial: true` when the budget ran out mid-evidence — honest degradation, as designed.
+
+**Two real defects caught and fixed (the point of running live):**
+
+1. **429 was non-retryable.** Groq free tier caps gpt-oss-20b at 8000 tokens/minute; our scoring call arrived with most of the window already spent and failed the run. Fix: first 429 waits 61s (`rateLimitWait`, matches the per-minute window, test-overridable), retries once; a second 429 fails with a message that says the prompt likely exceeds the window. The successful run absorbed one 61s cooldown mid-scoring (~20s→85s total).
+2. **JSON mode was never sent.** `wireRequest` carried `JSONMode` but `doOnce` never serialized `response_format`; the reasoning model returned empty content ("no opening brace") after spending the completion budget on hidden reasoning. Fix: `response_format: {type: json_object}` is actually sent, plus optional `LLM_REASONING_EFFORT` (set to `low`) for extraction tasks.
+
+**Operational notes.** Free-tier Groq TPM is shared per organization: two concurrent validations will 429 each other — fine at v1 volume (worker pool 4, but one run at a time is realistic). The status payload's `result` carries `scored_total` (93 here) but not yet per-stage token counts server-side; `cmd/e2e` prints them (AC-6) but the server run above was driven through the API, so tokens for this run were not persisted. Sample report committed at `docs/design/phase-2-3/e2e-report-sample.json`.
