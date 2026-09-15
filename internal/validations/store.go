@@ -21,9 +21,18 @@ import (
 // (PRD v3.1 §5: foreign IDs 404, never 403 — the handler maps this directly).
 var ErrNotFound = errors.New("validations: not found")
 
+// ErrQuotaExhausted is returned by the atomic quota-gated create when the
+// tier cap is already reached (audit H-2: the check is part of the INSERT,
+// so concurrent requests cannot race past the limit).
+var ErrQuotaExhausted = errors.New("validations: quota exhausted")
+
 // Store is the persistence surface the pipeline and handlers use.
 type Store interface {
 	CreateValidation(ctx context.Context, userID, idea, ideaContext, depth string) (sqlc.Validation, error)
+	// Quota-gated creates (audit H-2): insert only if the user's day/month
+	// count is below the limit, atomically. ErrQuotaExhausted when at cap.
+	CreateValidationDailyQuota(ctx context.Context, userID, idea, ideaContext, depth string, dailyLimit int64) (sqlc.Validation, error)
+	CreateValidationMonthlyQuota(ctx context.Context, userID, idea, ideaContext, depth string, monthlyLimit int64) (sqlc.Validation, error)
 	GetValidation(ctx context.Context, id, userID string) (sqlc.Validation, error)
 	GetPublicValidation(ctx context.Context, id string) (sqlc.Validation, error) // report: no ownership filter
 	ListByUser(ctx context.Context, userID string, limit, offset int32) ([]sqlc.Validation, error)
@@ -51,12 +60,13 @@ func NewPool(ctx context.Context, databaseURL string) (*pgxpool.Pool, error) {
 
 // Store_ is the concrete sqlc-backed Store.
 type Store_ struct {
-	q *sqlc.Queries
+	q    *sqlc.Queries
+	pool *pgxpool.Pool // txs begin here (sqlc's pgx DBTX has no Begin)
 }
 
 // NewStore builds a Store over a pgx connection pool. The pgx/v5 sql_package
 // DBTX is satisfied by *pgxpool.Pool (and pgx.Conn / pgx.Tx).
-func NewStore(pool *pgxpool.Pool) *Store_ { return &Store_{q: sqlc.New(pool)} }
+func NewStore(pool *pgxpool.Pool) *Store_ { return &Store_{q: sqlc.New(pool), pool: pool} }
 
 // compile-time proof the pool satisfies sqlc's DBTX
 var _ sqlc.DBTX = (*pgxpool.Pool)(nil)
@@ -67,6 +77,56 @@ func (s *Store_) CreateValidation(ctx context.Context, userID, idea, ideaContext
 	return s.q.CreateValidation(ctx, sqlc.CreateValidationParams{
 		UserID: userID, Idea: idea, Context: pgtype.Text{String: ideaContext, Valid: true}, Depth: depth,
 	})
+}
+
+func (s *Store_) CreateValidationDailyQuota(ctx context.Context, userID, idea, ideaContext, depth string, dailyLimit int64) (sqlc.Validation, error) {
+	return s.withUserQuotaLock(ctx, userID, func(q *sqlc.Queries) (sqlc.Validation, error) {
+		v, err := q.CreateValidationDailyQuota(ctx, sqlc.CreateValidationDailyQuotaParams{
+			UserID: userID, Idea: idea, Context: pgtype.Text{String: ideaContext, Valid: true}, Depth: depth, Column5: dailyLimit,
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return v, ErrQuotaExhausted
+		}
+		return v, err
+	})
+}
+
+func (s *Store_) CreateValidationMonthlyQuota(ctx context.Context, userID, idea, ideaContext, depth string, monthlyLimit int64) (sqlc.Validation, error) {
+	return s.withUserQuotaLock(ctx, userID, func(q *sqlc.Queries) (sqlc.Validation, error) {
+		v, err := q.CreateValidationMonthlyQuota(ctx, sqlc.CreateValidationMonthlyQuotaParams{
+			UserID: userID, Idea: idea, Context: pgtype.Text{String: ideaContext, Valid: true}, Depth: depth, Column5: monthlyLimit,
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return v, ErrQuotaExhausted
+		}
+		return v, err
+	})
+}
+
+// withUserQuotaLock serializes quota-gated creates per user (audit H-2).
+// A bare INSERT..WHERE COUNT(*) < limit is still racy under READ COMMITTED:
+// two concurrent transactions can both count below the cap before either
+// commits (proven by store_pg_test.go). Taking a per-user advisory
+// transaction lock first forces the gated INSERT to run on a snapshot that
+// observes the prior transaction's committed row.
+func (s *Store_) withUserQuotaLock(ctx context.Context, userID string, fn func(q *sqlc.Queries) (sqlc.Validation, error)) (sqlc.Validation, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return sqlc.Validation{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }() // no-op after commit
+	q := s.q.WithTx(tx)
+	if err := q.LockUserQuota(ctx, userID); err != nil {
+		return sqlc.Validation{}, err
+	}
+	v, err := fn(q)
+	if err != nil {
+		return sqlc.Validation{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return sqlc.Validation{}, err
+	}
+	return v, nil
 }
 
 func (s *Store_) GetValidation(ctx context.Context, id, userID string) (sqlc.Validation, error) {

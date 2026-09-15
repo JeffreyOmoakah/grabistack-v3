@@ -3,6 +3,7 @@ package validations
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -24,9 +25,20 @@ func pgText(s string) pgtype.Text { return pgtype.Text{String: s, Valid: true} }
 
 // ---- fakes ----
 
-type fakeEnqueuer struct{ jobs []Job }
+type fakeEnqueuer struct {
+	jobs     []Job
+	failNext error // when set, the next Enqueue returns this error
+}
 
-func (f *fakeEnqueuer) Enqueue(job Job) { f.jobs = append(f.jobs, job) }
+func (f *fakeEnqueuer) Enqueue(job Job) error {
+	if f.failNext != nil {
+		err := f.failNext
+		f.failNext = nil
+		return err
+	}
+	f.jobs = append(f.jobs, job)
+	return nil
+}
 
 // handlerStore returns scripted rows keyed by validation id; ownership is
 // enforced exactly like the real store: foreign user -> ErrNotFound.
@@ -36,6 +48,7 @@ type handlerStore struct {
 	todayCount    int64
 	monthCount    int64
 	monthlyBilled int64
+	nextID        int
 }
 
 func newHandlerStore() *handlerStore {
@@ -62,18 +75,42 @@ func (f *handlerStore) CountByUserToday(ctx context.Context, userID string) (int
 	return f.todayCount, nil
 }
 
-func (f *handlerStore) CountByUserThisMonth(ctx context.Context, userID string) (int64, error) {
-	return f.monthCount, nil
-}
-
 func (f *handlerStore) CountMonthlyBilledCalls(ctx context.Context) (int64, error) {
 	return f.monthlyBilled, nil
+}
+
+// Quota-gated creates model the atomic SQL gate: insert only when the
+// count is below the limit (handlerStore's todayCount/monthCount stand in
+// for the real COUNT(*) subquery).
+func (f *handlerStore) CreateValidationDailyQuota(ctx context.Context, userID, idea, ideaContext, depth string, dailyLimit int64) (sqlc.Validation, error) {
+	if f.todayCount >= dailyLimit {
+		return sqlc.Validation{}, ErrQuotaExhausted
+	}
+	return f.CreateValidation(ctx, userID, idea, ideaContext, depth)
+}
+
+func (f *handlerStore) CreateValidationMonthlyQuota(ctx context.Context, userID, idea, ideaContext, depth string, monthlyLimit int64) (sqlc.Validation, error) {
+	if f.monthCount >= monthlyLimit {
+		return sqlc.Validation{}, ErrQuotaExhausted
+	}
+	return f.CreateValidation(ctx, userID, idea, ideaContext, depth)
+}
+
+func (f *handlerStore) CreateValidation(ctx context.Context, userID, idea, ideaContext, depth string) (sqlc.Validation, error) {
+	f.nextID++
+	id := fmt.Sprintf("val_%d", f.nextID)
+	row := sqlc.Validation{ID: id, UserID: userID, Idea: idea, Status: StatusProcessing}
+	f.rows[id] = row
+	return row, nil
 }
 
 func (f *handlerStore) UpsertUser(ctx context.Context, clerkID, email string) (sqlc.User, error) {
 	return sqlc.User{ID: "internal_" + clerkID, ClerkID: clerkID, Email: email}, nil
 }
 
+func (f *handlerStore) CountByUserThisMonth(ctx context.Context, userID string) (int64, error) {
+	return f.monthCount, nil
+}
 func (f *handlerStore) ListByUser(ctx context.Context, userID string, limit, offset int32) ([]sqlc.Validation, error) {
 	rows := make([]sqlc.Validation, 0, len(f.rows))
 	for _, row := range f.rows {

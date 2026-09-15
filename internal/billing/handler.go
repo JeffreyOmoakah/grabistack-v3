@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/JeffreyOmoakah/grabistack-v3/internal/httpx"
 )
 
 // LinkedUser is the user a polar customer maps to.
@@ -152,6 +154,12 @@ func (h *Handlers) setSubscription(ctx context.Context, custID, email, tier stri
 		}
 	}
 	if email != "" {
+		// Email fallback (audit M-3): this path is safe only because (a)
+		// emails here come from the Polar customer record — the address the
+		// buyer actually paid with — and (b) users.email is UNIQUE since
+		// migration 004, so exactly one row can ever match. The proxy only
+		// injects Clerk-session emails (currentUser()), so rows are
+		// Clerk-verified identities.
 		if row, err := h.store.FindUserByEmail(ctx, email); err == nil {
 			var cid *string
 			if custID != "" {
@@ -259,19 +267,13 @@ func isDuplicate(err error) bool {
 }
 
 func writeBillingOK(w http.ResponseWriter) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusAccepted)
-	_ = json.NewEncoder(w).Encode(map[string]string{"status": "accepted"})
+	httpx.WriteJSON(w, http.StatusAccepted, map[string]string{"status": "accepted"})
 }
 
 func writeBillingJSON(w http.ResponseWriter, body any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusOK)
-	_ = json.NewEncoder(w).Encode(body)
+	httpx.WriteJSON(w, http.StatusOK, body)
 }
 
 func writeBillingErr(w http.ResponseWriter, status int, msg string) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(map[string]string{"error": msg})
+	httpx.WriteJSON(w, status, map[string]string{"error": msg})
 }

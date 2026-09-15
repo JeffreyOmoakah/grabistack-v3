@@ -1,6 +1,7 @@
 package validations
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"log"
@@ -10,8 +11,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/JeffreyOmoakah/grabistack-v3/internal/adapters/postgresql/sqlc"
 	"github.com/JeffreyOmoakah/grabistack-v3/internal/auth"
 	"github.com/JeffreyOmoakah/grabistack-v3/internal/billing"
+	"github.com/JeffreyOmoakah/grabistack-v3/internal/httpx"
 )
 
 // HandlerConfig carries the operational knobs the handlers need.
@@ -23,8 +26,9 @@ type HandlerConfig struct {
 // Handlers mount on the chi mux under /v1. All responses match
 // web/src/lib/types.ts field-for-field (design doc §4).
 // Enqueuer schedules a pipeline run (satisfied by *Worker; fakes in tests).
+// Returns an error for backpressure (audit H-3): a full queue maps to 429.
 type Enqueuer interface {
-	Enqueue(job Job)
+	Enqueue(job Job) error
 }
 
 type Handlers struct {
@@ -109,19 +113,6 @@ func (h *Handlers) revalidate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// A re-validation consumes one slot of the tier's monthly quota
-	// (PRD §4.5: it spends a full fetch budget, so it is not free).
-	limits := billing.LimitsFor(user.Subscription)
-	used, err := h.store.CountByUserThisMonth(r.Context(), user.ID)
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "quota check failed")
-		return
-	}
-	if used >= limits.MonthlyValidations {
-		writeErr(w, http.StatusTooManyRequests, "You've hit this month's fair-use limit. It resets on the 1st — see /pricing if you need more.")
-		return
-	}
-
 	// Reused parent artifacts (no new LLM expansion).
 	var parentQueries QueriesResult
 	_ = json.Unmarshal(parent.Queries, &parentQueries)
@@ -130,8 +121,17 @@ func (h *Handlers) revalidate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	child, err := h.store.CreateValidation(r.Context(), user.ID, parent.Idea, parent.Context.String, limits.Depth)
+	// A re-validation consumes one slot of the tier's monthly quota
+	// (PRD §4.5: it spends a full fetch budget, so it is not free). The gate
+	// is atomic with the INSERT (audit H-2) — a burst of concurrent
+	// revalidations cannot exceed the cap.
+	limits := billing.LimitsFor(user.Subscription)
+	child, err := h.store.CreateValidationMonthlyQuota(r.Context(), user.ID, parent.Idea, parent.Context.String, limits.Depth, int64(limits.MonthlyValidations))
 	if err != nil {
+		if errors.Is(err, ErrQuotaExhausted) {
+			writeErr(w, http.StatusTooManyRequests, "You've hit this month's fair-use limit. It resets on the 1st — see /pricing if you need more.")
+			return
+		}
 		writeErr(w, http.StatusInternalServerError, "could not start re-validation")
 		return
 	}
@@ -154,18 +154,15 @@ func (h *Handlers) revalidate(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	h.worker.Enqueue(Job{
-		ID:    child.ID,
-		Idea:  parent.Idea,
-		Depth: limits.Depth,
-		Revalidation: &RevalidationOpts{
-			ParentID:      parent.ID,
-			ParentRunAt:   parent.CreatedAt.Time,
-			Since:         sinceWindow(parent.CreatedAt.Time, h.nowFunc()),
-			ParentQueries: parentQueries.Queries,
-			ParentSubs:    parentSubreddits(parent.Subreddits),
-		},
-	})
+	if h.enqueueOrFail(r.Context(), w, Job{ID: child.ID, Idea: parent.Idea, Depth: limits.Depth, Revalidation: &RevalidationOpts{
+		ParentID:      parent.ID,
+		ParentRunAt:   parent.CreatedAt.Time,
+		Since:         sinceWindow(parent.CreatedAt.Time, h.nowFunc()),
+		ParentQueries: parentQueries.Queries,
+		ParentSubs:    parentSubreddits(parent.Subreddits),
+	}}) {
+		return
+	}
 
 	writeJSON(w, http.StatusAccepted, createResponse{
 		ID:         child.ID,
@@ -174,6 +171,25 @@ func (h *Handlers) revalidate(w http.ResponseWriter, r *http.Request) {
 		EtaSeconds: 40,
 		Depth:      limits.Depth,
 	})
+}
+
+// enqueueOrFail schedules a run; on backpressure (ErrQueueFull, audit H-3)
+// it marks the row failed so it never sits in processing forever, answers
+// 429, and returns true (handled). Other errors answer 500 and return true.
+func (h *Handlers) enqueueOrFail(ctx context.Context, w http.ResponseWriter, job Job) bool {
+	err := h.worker.Enqueue(job)
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, ErrQueueFull) {
+		msg := "The queue is full right now — try again in a moment."
+		_ = h.store.UpdateProgress(ctx, job.ID, StatusFailed, StepComplete, nil, nil, nil, nil, &msg)
+		writeErr(w, http.StatusTooManyRequests, msg)
+		return true
+	}
+	log.Printf("handler: enqueue failed for %s: %v", job.ID, err)
+	writeErr(w, http.StatusInternalServerError, "could not queue validation")
+	return true
 }
 
 // parentSubreddits decodes the stored subreddit list.
@@ -229,27 +245,6 @@ func (h *Handlers) create(w http.ResponseWriter, r *http.Request) {
 	// team = 400/mo deep. Subscription is owned by the Polar webhook.
 	limits := billing.LimitsFor(user.Subscription)
 	depth := limits.Depth
-	if billing.IsPaid(user.Subscription) {
-		used, err := h.store.CountByUserThisMonth(r.Context(), user.ID)
-		if err != nil {
-			writeErr(w, http.StatusInternalServerError, "quota check failed")
-			return
-		}
-		if used >= limits.MonthlyValidations {
-			writeErr(w, http.StatusTooManyRequests, "You've hit this month's fair-use limit. It resets on the 1st — see /pricing if you need more.")
-			return
-		}
-	} else {
-		used, err := h.store.CountByUserToday(r.Context(), user.ID)
-		if err != nil {
-			writeErr(w, http.StatusInternalServerError, "quota check failed")
-			return
-		}
-		if used >= limits.DailyValidations {
-			writeErr(w, http.StatusTooManyRequests, "You've used today's free validation. Upgrade to Pro for 100/month — see /pricing.")
-			return
-		}
-	}
 
 	// Global spend circuit breaker (PRD v3.1 §7): reject with 503, never
 	// queue; in-flight runs finish.
@@ -266,13 +261,34 @@ func (h *Handlers) create(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	row, err := h.store.CreateValidation(r.Context(), user.ID, req.Idea, req.Context, depth)
+	// Atomic tier gate (audit H-2): the quota check is part of the INSERT,
+	// so concurrent requests cannot all observe a below-cap count and mint
+	// rows. At cap the store returns ErrQuotaExhausted and nothing is written.
+	var (
+		row sqlc.Validation
+		err error
+	)
+	if billing.IsPaid(user.Subscription) {
+		row, err = h.store.CreateValidationMonthlyQuota(r.Context(), user.ID, req.Idea, req.Context, depth, int64(limits.MonthlyValidations))
+	} else {
+		row, err = h.store.CreateValidationDailyQuota(r.Context(), user.ID, req.Idea, req.Context, depth, int64(limits.DailyValidations))
+	}
 	if err != nil {
+		if errors.Is(err, ErrQuotaExhausted) {
+			if billing.IsPaid(user.Subscription) {
+				writeErr(w, http.StatusTooManyRequests, "You've hit this month's fair-use limit. It resets on the 1st — see /pricing if you need more.")
+			} else {
+				writeErr(w, http.StatusTooManyRequests, "You've used today's free validation. Upgrade to Pro for 100/month — see /pricing.")
+			}
+			return
+		}
 		writeErr(w, http.StatusInternalServerError, "could not start validation")
 		return
 	}
 
-	h.worker.Enqueue(Job{ID: row.ID, Idea: req.Idea, Context: req.Context, Depth: depth})
+	if h.enqueueOrFail(r.Context(), w, Job{ID: row.ID, Idea: req.Idea, Context: req.Context, Depth: depth}) {
+		return
+	}
 
 	writeJSON(w, http.StatusAccepted, createResponse{
 		ID:         row.ID,
@@ -315,11 +331,20 @@ func (h *Handlers) status(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Audit M-5: the persisted error can carry upstream provider detail
+	// (FetchLayer/LLM API bodies). Log the full text server-side and give
+	// the client a generic message.
+	errMsg := ""
+	if row.Error.String != "" {
+		log.Printf("handler: validation %s error detail: %s", row.ID, row.Error.String)
+		errMsg = "Something went wrong while processing this validation."
+	}
+
 	writeJSON(w, http.StatusOK, statusResponse{
 		ID:        row.ID,
 		Status:    row.Status,
 		Step:      row.Step.String,
-		Error:     row.Error.String,
+		Error:     errMsg,
 		Result:    omitEmptyJSON(row.Result),
 		Summary:   omitEmptyJSON(row.Summary),
 		CreatedAt: row.CreatedAt.Time.UTC().Format(time.RFC3339),
@@ -379,11 +404,22 @@ func (h *Handlers) dashboard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+	// Pagination bounds (audit M-4): reject non-numeric values instead of
+	// silently coercing to 1, and clamp the page so (page-1)*perPage can
+	// never wrap int32's negative range on the way to the SQL OFFSET.
+	page, err := strconv.Atoi(r.URL.Query().Get("page"))
+	if r.URL.Query().Get("page") != "" && err != nil {
+		writeErr(w, http.StatusBadRequest, "page must be a positive integer")
+		return
+	}
 	if page < 1 {
 		page = 1
 	}
 	const perPage = 20
+	const maxPage = 1000
+	if page > maxPage {
+		page = maxPage
+	}
 
 	rows, err := h.store.ListByUser(r.Context(), user.ID, perPage+1, int32((page-1)*perPage))
 	if err != nil {
@@ -457,11 +493,7 @@ func (h *Handlers) me(w http.ResponseWriter, r *http.Request) {
 // ---- helpers ----
 
 func writeJSON(w http.ResponseWriter, status int, body any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(status)
-	enc := json.NewEncoder(w)
-	_ = enc.Encode(body)
+	httpx.WriteJSON(w, status, body)
 }
 
 // omitEmptyJSON turns Go's default "{}" / "[]" JSONB defaults into omitted
@@ -475,8 +507,5 @@ func omitEmptyJSON(raw []byte) json.RawMessage {
 }
 
 func writeErr(w http.ResponseWriter, status int, msg string) {
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(map[string]string{"error": msg})
+	httpx.WriteJSON(w, status, map[string]string{"error": msg})
 }

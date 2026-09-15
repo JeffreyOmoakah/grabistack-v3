@@ -29,6 +29,7 @@ import (
 	"github.com/JeffreyOmoakah/grabistack-v3/internal/adapters/postgresql/migrations"
 	"github.com/JeffreyOmoakah/grabistack-v3/internal/auth"
 	"github.com/JeffreyOmoakah/grabistack-v3/internal/billing"
+	"github.com/JeffreyOmoakah/grabistack-v3/internal/httpx"
 	"github.com/JeffreyOmoakah/grabistack-v3/internal/reddit"
 	"github.com/JeffreyOmoakah/grabistack-v3/internal/validations"
 	"github.com/JeffreyOmoakah/grabistack-v3/pkg/llm"
@@ -58,7 +59,7 @@ func run() error {
 	}
 	sharedSecret := os.Getenv("API_SHARED_SECRET")
 	if sharedSecret == "" {
-		log.Println("server: WARNING — API_SHARED_SECRET is empty; dev identity mode is ON (X-Dev-User-Id header required per request)")
+		return errors.New("API_SHARED_SECRET is required (fail-closed auth, security audit H-1); generate one with: openssl rand -base64 32")
 	}
 	port := os.Getenv("PORT")
 	if port == "" {
@@ -128,6 +129,7 @@ func run() error {
 		}
 	}
 	worker := validations.NewWorker(svc, ctx, 4)
+	worker.Start()
 
 	// API surface.
 	ceiling := int64(0)
@@ -141,6 +143,17 @@ func run() error {
 		MonthlyCallCeiling: ceiling,
 	})
 
+	// Per-user rate limiting on the write-heavy routes (audit H-3). The
+	// Next.js proxy edge adds its own coarse per-IP limits; this is the
+	// in-process safety layer keyed by the resolved user id.
+	rpm := 30
+	if raw := os.Getenv("RATE_LIMIT_RPM"); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+			rpm = n
+		}
+	}
+	rateLimiter := validations.NewRateLimiter(rpm)
+
 	// Billing surface (PRD §4.3): webhook receiver + hosted-checkout URLs.
 	billingHandlers := billing.NewHandlers(store, billing.HandlerConfig{
 		WebhookSecret:   os.Getenv("POLAR_WEBHOOK_SECRET"),
@@ -150,7 +163,15 @@ func run() error {
 	})
 
 	r := chi.NewRouter()
-	r.Use(middleware.RequestID, middleware.RealIP, middleware.Recoverer)
+	r.Use(middleware.RequestID, middleware.Recoverer)
+	// Audit M-1: security baseline on every response, including the public
+	// report route (stored, largely-AI-generated JSON served at top level).
+	r.Use(httpx.SecureHeaders)
+	// RealIP honors X-Forwarded-For from any caller; only enable it when the
+	// server is actually behind a trusted proxy (audit L-5).
+	if os.Getenv("TRUST_PROXY") == "1" {
+		r.Use(middleware.RealIP)
+	}
 	r.Get("/healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
@@ -164,6 +185,7 @@ func run() error {
 		billingHandlers.Register(v1)
 		v1.Group(func(priv chi.Router) {
 			priv.Use(auth.Middleware(sharedSecret, userSync{store}))
+			priv.Use(rateLimiter.RateLimit)
 			handlers.RegisterPrivate(priv)
 		})
 	})
