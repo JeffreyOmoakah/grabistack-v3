@@ -1,0 +1,72 @@
+{
+  "blocked": false,
+  "id": "1abc999",
+  "fullname": "t3_1abc999",
+  "subreddit": "smallbusiness",
+  "subredditPrefixed": "r/smallbusiness",
+  "author": "founder_away",
+  "title": "Is there an AI bookkeeping tool that actually works?",
+  "permalink": "https://www.reddit.com/r/smallbusiness/comments/1abc999/is_there_an_ai_bookkeeping_tool_that_actually/",
+  "bodyText": "We pay an accountant $450/month and I still end up reconciling everything myself every Sunday night. Does anything actually handle multi-currency without breaking?",
+  "createdAt": "2026-08-02T14:21:00.000Z",
+  "flair": null,
+  "score": 187,
+  "commentCount": 43,
+  "commentCountFromTree": 3,
+  "nsfw": false,
+  "spoiler": false,
+  "locked": false,
+  "stickied": false,
+  "comments": [
+    {
+      "id": "q1w2e3",
+      "fullname": "t1_q1w2e3",
+      "author": "cpa_throwaway",
+      "bodyText": "Bookkeeper here. The multi-currency piece is where every AI tool falls over. We recommend clients keep QuickBooks and use AI only for receipt capture.",
+      "score": 92,
+      "createdAt": "2026-08-02T15:02:00.000Z",
+      "permalink": "https://www.reddit.com/r/smallbusiness/comments/1abc999/comment/q1w2e3/",
+      "depth": 0,
+      "stickied": false,
+      "distinguished": null,
+      "children": [
+        {
+          "id": "a1s2d3",
+          "fullname": "t1_a1s2d3",
+          "author": "founder_away",
+          "bodyText": "That matches what I'm seeing. Receipt capture alone would save me hours.",
+          "score": 41,
+          "createdAt": "2026-08-02T15:10:00.000Z",
+          "permalink": "https://www.reddit.com/r/smallbusiness/comments/1abc999/comment/a1s2d3/",
+          "depth": 1,
+          "stickied": false,
+          "distinguished": null,
+          "children": []
+        }
+      ]
+    },
+    {
+      "id": "z9x8c7",
+      "fullname": "t1_z9x8c7",
+      "author": "saas_builder",
+      "bodyText": "I pay $300/month for a terrible bookkeeping service and would switch tomorrow for something naira-native.",
+      "score": 64,
+      "createdAt": "2026-08-02T16:45:00.000Z",
+      "permalink": "https://www.reddit.com/r/smallbusiness/comments/1abc999/comment/z9x8c7/",
+      "depth": 0,
+      "stickied": false,
+      "distinguished": null,
+      "children": []
+    }
+  ],
+  "commentPagesRequested": 1,
+  "commentPagesScraped": 1,
+  "remainingMoreCommentsCount": 40,
+  "pageTitle": "Is there an AI bookkeeping tool that actually works? : r/smallbusiness",
+  "requestedUrl": "https://www.reddit.com/r/smallbusiness/comments/1abc999/",
+  "fetchUrl": "https://old.reddit.com/r/smallbusiness/comments/1abc999/",
+  "finalUrl": "https://old.reddit.com/r/smallbusiness/comments/1abc999/",
+  "responseStatus": 200,
+  "transport": "old-reddit-html",
+  "scrapedAt": "2026-09-15T02:50:00.000Z"
+}
