@@ -85,7 +85,7 @@ export function Textarea({
 }: ComponentProps<"textarea">) {
   return (
     <textarea
-      className={`w-full rounded-xl border border-hairline bg-canvas-white px-4 py-3 text-body-sm text-ink placeholder:text-ash outline-none transition-shadow focus:shadow-subtle ${className ?? ""}`}
+      className={`w-full rounded-xl border border-hairline bg-canvas-white px-4 py-3 text-body sm:text-body-sm text-ink placeholder:text-ash outline-none transition-shadow focus:shadow-subtle ${className ?? ""}`}
       {...props}
     />
   );

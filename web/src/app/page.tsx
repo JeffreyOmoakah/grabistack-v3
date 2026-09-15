@@ -205,7 +205,7 @@ export default function LandingPage() {
             </p>
             <h2 className="text-heading text-balance text-canvas-white">
               “It killed my idea in four minutes.
-              <br />
+              <br className="hidden sm:block" />
               Best four minutes I ever spent.”
             </h2>
           </div>

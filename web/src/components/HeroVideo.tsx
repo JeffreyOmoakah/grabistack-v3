@@ -9,7 +9,7 @@ export function HeroVideo() {
     <div className="relative aspect-video w-full overflow-hidden rounded-xl bg-[#000000]">
       {/* Sample report preview frame — replaced by a real product video later */}
       <div className="absolute inset-0 flex flex-col gap-4 p-6 sm:p-10">
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           <span className="rounded-lg bg-mint-green px-3 py-1 text-caption text-ink">
             Strong demand
           </span>
@@ -22,7 +22,9 @@ export function HeroVideo() {
           <div className="h-3 w-2/3 rounded-full bg-canvas-white/15" />
           <div className="h-3 w-1/2 rounded-full bg-canvas-white/10" />
         </div>
-        <div className="mt-2 grid grid-cols-3 gap-3">
+        {/* Three side-by-side tiles are cramped and clipped inside the 16:9
+            frame on phones — show them only once there's room. */}
+        <div className="mt-2 hidden sm:grid sm:grid-cols-3 sm:gap-3">
           <div className="rounded-lg bg-canary-yellow/90 p-3 text-caption text-ink">
             “I pay $300/mo for this”
           </div>

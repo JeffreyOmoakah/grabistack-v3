@@ -87,11 +87,15 @@ export default function NewValidationPage() {
               </p>
             )}
 
-            <div className="mt-5 flex items-center justify-between gap-4">
+            <div className="mt-5 flex flex-col-reverse items-stretch justify-between gap-4 sm:flex-row sm:items-center">
               <p className="text-caption text-ash">
                 Free plan: 1 validation per day
               </p>
-              <Button type="submit" disabled={submitting || !idea.trim()}>
+              <Button
+                type="submit"
+                disabled={submitting || !idea.trim()}
+                className="shrink-0 sm:w-auto"
+              >
                 {submitting ? "Starting…" : "Validate idea"}
               </Button>
             </div>

@@ -17,6 +17,7 @@ const securityHeaders = [
       "img-src 'self' data: blob: https:",
       "font-src 'self' data:",
       "connect-src 'self' https://*.clerk.accounts.dev",
+      "worker-src 'self' blob:",
       "frame-ancestors 'none'",
       "base-uri 'self'",
       "form-action 'self'",
@@ -25,6 +26,12 @@ const securityHeaders = [
 ];
 
 const nextConfig: NextConfig = {
+  // A stray package-lock.json in the home directory made Next infer the
+  // workspace root as ~ instead of web/, which can hang dev-mode compilation.
+  // Pin it explicitly (Next printed a warning recommending exactly this).
+  turbopack: {
+    root: __dirname,
+  },
   async headers() {
     return [
       {

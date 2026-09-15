@@ -56,7 +56,47 @@
   --text-display: 84px;
   --text-display--line-height: 0.8;
   --text-display--letter-spacing: -2.52px;
+}
 
+/*
+  Responsive type scale.
+  The @theme tokens above are desktop sizes; on small screens the display and
+  heading sizes overflow narrow viewports (the 84px hero headline wraps badly
+  at 375px). @theme cannot be nested inside @media — Tailwind v4 silently
+  ignores it — so these overrides re-declare the custom properties on :root.
+  text-* utilities compile to font-size: var(--text-*), so the media-scoped
+  values flow straight through. Desktop sizes are untouched.
+*/
+@media (max-width: 639px) {
+  :root {
+    /* 8.6vw keeps the widest hero phrase ("Real complaints.") on one line at
+       phone widths; the clamp caps at the token sizes for larger phones. */
+    --text-display: clamp(27px, 8.6vw, 40px);
+    --text-display--line-height: 1.05;
+    --text-display--letter-spacing: -1.2px;
+    --text-heading-lg: 36px;
+    --text-heading-lg--line-height: 1.15;
+    --text-heading-lg--letter-spacing: -0.72px;
+    --text-heading: 32px;
+    --text-heading--line-height: 1.15;
+    --text-heading--letter-spacing: -0.64px;
+    --text-subheading: 24px;
+    --text-subheading--line-height: 1.2;
+    --text-subheading--letter-spacing: -0.24px;
+  }
+}
+
+/* 84px still overflows the sm breakpoint (640-767px) once side padding is
+   accounted for, so scale up from the phone size but stay under desktop. */
+@media (min-width: 640px) and (max-width: 767px) {
+  :root {
+    --text-display: clamp(48px, 8.6vw, 64px);
+    --text-display--line-height: 0.95;
+    --text-display--letter-spacing: -1.92px;
+  }
+}
+
+@theme {
   /* Border radius: buttons 8px, cards/inputs 12px */
   --radius-md: 4px;
   --radius-lg: 8px;

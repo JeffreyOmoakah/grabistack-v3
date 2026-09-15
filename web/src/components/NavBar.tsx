@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { SignedIn, SignedOut, UserButton } from "@clerk/nextjs";
 import { isDemoMode } from "@/lib/demo-mode";
 import { ButtonLink } from "./ui";
@@ -44,7 +44,8 @@ function AuthControls() {
         <ButtonLink href="/dashboard" variant="ghost-light" className="hidden sm:inline-flex">
           Dashboard
         </ButtonLink>
-        <ButtonLink href="/new">New validation</ButtonLink>
+        {/* Full label overflows the bar below sm — the menu carries it instead */}
+        <ButtonLink href="/new" className="hidden sm:inline-flex">New validation</ButtonLink>
         <UserButton />
       </SignedIn>
     </>
@@ -106,9 +107,29 @@ export function NavBar() {
 // need their own surface. Renders as a hamburger + dropdown panel.
 function MobileMenu() {
   const [open, setOpen] = useState(false);
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  // Close on Escape or on pointer presses outside the menu + button.
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    const onPointerDown = (e: PointerEvent) => {
+      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("pointerdown", onPointerDown);
+    };
+  }, [open]);
 
   return (
-    <div className="md:hidden">
+    <div ref={containerRef} className="md:hidden">
       <button
         type="button"
         aria-label={open ? "Close menu" : "Open menu"}
@@ -151,6 +172,24 @@ function MobileMenu() {
                 Sign in
               </Link>
             </SignedOut>
+            <SignedIn>
+              {/* These pages are reachable only via the bar's inline CTAs on
+                  desktop, which are hidden below sm — mirror them here. */}
+              <Link
+                href="/dashboard"
+                onClick={() => setOpen(false)}
+                className="rounded-lg px-3 py-3 text-body text-ink/80 hover:bg-cream-wash"
+              >
+                Dashboard
+              </Link>
+              <Link
+                href="/new"
+                onClick={() => setOpen(false)}
+                className="rounded-lg px-3 py-3 text-body text-ink/80 hover:bg-cream-wash"
+              >
+                New validation
+              </Link>
+            </SignedIn>
           </div>
         </nav>
       )}
