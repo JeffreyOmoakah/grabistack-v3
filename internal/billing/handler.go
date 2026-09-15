@@ -57,10 +57,11 @@ type chiRouter interface {
 	Get(pattern string, handlerFn http.HandlerFunc)
 }
 
-// Register mounts billing routes on r.
+// Register mounts billing routes on r. Patterns are relative to the
+// mount point: the server mounts this inside its /v1 subtree.
 func (h *Handlers) Register(r chiRouter) {
-	r.Post("/v1/billing/webhook", h.webhook)
-	r.Get("/v1/billing/checkout-url", h.checkoutURL)
+	r.Post("/billing/webhook", h.webhook)
+	r.Get("/billing/checkout-url", h.checkoutURL)
 }
 
 // ---- event shapes ----

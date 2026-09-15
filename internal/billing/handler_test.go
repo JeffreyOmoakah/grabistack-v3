@@ -89,6 +89,13 @@ func (f *fakeBillingStore) linkedByByEmailSafe(email string) (string, bool) {
 
 func newWebhookServer(t *testing.T, store *fakeBillingStore) *httptest.Server {
 	t.Helper()
+	return newWebhookServerAt(t, store, "/v1")
+}
+
+// newWebhookServerAt mounts billing under the given prefix, mirroring the
+// server's /v1 subtree mount.
+func newWebhookServerAt(t *testing.T, store *fakeBillingStore, prefix string) *httptest.Server {
+	t.Helper()
 	h := NewHandlers(store, HandlerConfig{
 		WebhookSecret:   testSecret,
 		CheckoutBaseURL: "https://polar.sh/checkout",
@@ -96,21 +103,25 @@ func newWebhookServer(t *testing.T, store *fakeBillingStore) *httptest.Server {
 		ProductIDTeam:   "prod_team_456",
 	})
 	mux := http.NewServeMux()
-	h.Register(adapter{mux})
+	h.Register(adapter{mux, prefix})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	return srv
 }
 
-// adapter maps the chi-style router billing uses onto http.ServeMux.
-type adapter struct{ mux *http.ServeMux }
+// adapter maps the chi-style router billing uses onto http.ServeMux,
+// joining the mount prefix with the relative pattern.
+type adapter struct {
+	mux    *http.ServeMux
+	prefix string
+}
 
 func (a adapter) Post(pattern string, fn http.HandlerFunc) {
-	a.mux.HandleFunc("POST "+pattern, fn)
+	a.mux.HandleFunc("POST "+a.prefix+pattern, fn)
 }
 
 func (a adapter) Get(pattern string, fn http.HandlerFunc) {
-	a.mux.HandleFunc("GET "+pattern, fn)
+	a.mux.HandleFunc("GET "+a.prefix+pattern, fn)
 }
 
 // signedRequest builds a correctly signed webhook request for the fixture.
@@ -348,7 +359,7 @@ func TestCheckoutURL_ProAndTeam(t *testing.T) {
 func TestCheckoutURL_Unconfigured_503(t *testing.T) {
 	h := NewHandlers(newFakeBillingStore(), HandlerConfig{WebhookSecret: testSecret})
 	mux := http.NewServeMux()
-	h.Register(adapter{mux})
+	h.Register(adapter{mux, "/v1"})
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
 

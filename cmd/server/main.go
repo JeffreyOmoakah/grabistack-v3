@@ -1,6 +1,6 @@
 // Command server is Grabistack's backend entrypoint. Phase 2+3 scope: boot
 // the database, migrate, and serve the /v1 API with the in-process pipeline
-// worker. The Phase 5 surface (revalidate, compare, billing) mounts later.
+// worker. The Phase 5 surface (revalidate, compare) mounts with it.
 //
 // Required env: DATABASE_URL, API_SHARED_SECRET, FETCHLAYER_API_KEY,
 // LLM_API_URL, LLM_API_KEY, LLM_MODEL. Optional: PORT (8080),
@@ -28,6 +28,7 @@ import (
 
 	"github.com/JeffreyOmoakah/grabistack-v3/internal/adapters/postgresql/migrations"
 	"github.com/JeffreyOmoakah/grabistack-v3/internal/auth"
+	"github.com/JeffreyOmoakah/grabistack-v3/internal/billing"
 	"github.com/JeffreyOmoakah/grabistack-v3/internal/reddit"
 	"github.com/JeffreyOmoakah/grabistack-v3/internal/validations"
 	"github.com/JeffreyOmoakah/grabistack-v3/pkg/llm"
@@ -140,6 +141,14 @@ func run() error {
 		MonthlyCallCeiling: ceiling,
 	})
 
+	// Billing surface (PRD §4.3): webhook receiver + hosted-checkout URLs.
+	billingHandlers := billing.NewHandlers(store, billing.HandlerConfig{
+		WebhookSecret:   os.Getenv("POLAR_WEBHOOK_SECRET"),
+		CheckoutBaseURL: os.Getenv("POLAR_CHECKOUT_BASE_URL"),
+		ProductIDPro:    os.Getenv("POLAR_PRODUCT_ID_PRO"),
+		ProductIDTeam:   os.Getenv("POLAR_PRODUCT_ID_TEAM"),
+	})
+
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID, middleware.RealIP, middleware.Recoverer)
 	r.Get("/healthz", func(w http.ResponseWriter, _ *http.Request) {
@@ -148,9 +157,11 @@ func run() error {
 	})
 
 	// /v1 with the shared-secret gate; the public report route is mounted
-	// before the gate (PRD §4.2: reports are public).
+	// before the gate (PRD §4.2: reports are public). Billing mounts outside
+	// the gate: the webhook's auth is its Polar signature (INV-8).
 	r.Route("/v1", func(v1 chi.Router) {
 		handlers.RegisterPublic(v1) // GET /validations/{id}/report — no gate
+		billingHandlers.Register(v1)
 		v1.Group(func(priv chi.Router) {
 			priv.Use(auth.Middleware(sharedSecret, userSync{store}))
 			handlers.RegisterPrivate(priv)
