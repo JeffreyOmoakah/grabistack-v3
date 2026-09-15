@@ -5,3 +5,18 @@
 opencode.json
 .DS_Store
 .freebuff/
+
+# Build artifacts and logs
+/grabistack-server
+*.log
+
+# Frontend: dependencies, build cache, local-only env (secrets live here)
+web/node_modules/
+web/.next/
+web/.env*.local
+web/tsconfig.tsbuildinfo
+web/.turbo/
+
+# Go
+*.test
+coverage.out
