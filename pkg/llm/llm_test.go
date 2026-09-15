@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -134,5 +135,56 @@ func TestExtractJSON_InvalidReturnsError(t *testing.T) {
 	}
 	if _, err := extractJSON("{\"unterminated\": true"); err == nil {
 		t.Fatal("expected error for unterminated JSON")
+	}
+}
+
+func TestCompleteJSON_429WaitsCooldownThenSucceeds(t *testing.T) {
+	oldWait := rateLimitWait
+	rateLimitWait = 10 * time.Millisecond
+	defer func() { rateLimitWait = oldWait }()
+
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) == 1 {
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = w.Write([]byte(`{"error":{"message":"Rate limit reached (TPM): Limit 8000"}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"{}"}}],"usage":{"total_tokens":2}}`))
+	}))
+	defer srv.Close()
+	c := newTestClient(t, srv.URL)
+
+	if _, _, err := c.CompleteJSON(context.Background(), "s", "u", 16); err != nil {
+		t.Fatalf("want success after 429 cooldown: %v", err)
+	}
+	if calls.Load() != 2 {
+		t.Fatalf("want 2 attempts, got %d", calls.Load())
+	}
+}
+
+func TestCompleteJSON_Second429GivesUp(t *testing.T) {
+	oldWait := rateLimitWait
+	rateLimitWait = 10 * time.Millisecond
+	defer func() { rateLimitWait = oldWait }()
+
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = w.Write([]byte(`{"error":{"message":"Rate limit reached (TPM): Limit 8000"}}`))
+	}))
+	defer srv.Close()
+	c := newTestClient(t, srv.URL)
+
+	_, _, err := c.CompleteJSON(context.Background(), "s", "u", 16)
+	if err == nil {
+		t.Fatal("persistent 429 must fail after one cooldown+retry")
+	}
+	if !strings.Contains(err.Error(), "rate limit persists") {
+		t.Fatalf("error should explain the prompt-vs-window mismatch: %v", err)
+	}
+	if calls.Load() != 2 {
+		t.Fatalf("want exactly 2 attempts, got %d", calls.Load())
 	}
 }

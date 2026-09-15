@@ -27,6 +27,11 @@ type Config struct {
 // ErrUnauthorized maps to a dead or out-of-credit LLM key: fail fast (PRD §8).
 var ErrUnauthorized = errors.New("llm: unauthorized (401) — key invalid or out of credits")
 
+// rateLimitWait is how long a 429 (tokens-per-minute) stall waits before
+// retrying. Free-tier providers like Groq enforce 60s TPM windows; retrying
+// sooner just burns another rejection. Overridable in tests.
+var rateLimitWait = 61 * time.Second
+
 // LoadConfig reads LLM_* env vars.
 func LoadConfig() (Config, error) {
 	key := os.Getenv("LLM_API_KEY")
@@ -143,6 +148,21 @@ func (c *Client) CompleteJSON(ctx context.Context, system, user string, maxToken
 			var apiErr *APIError
 			if errors.Is(err, ErrUnauthorized) {
 				return nil, usage, err // dead key: never retry
+			}
+			if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusTooManyRequests {
+				// 429 = tokens-per-minute window exhausted (Groq free tier:
+				// 8000 TPM). Wait out the window once, then retry; a second
+				// 429 means the prompt itself won't fit — give up.
+				if attempt == 0 {
+					select {
+					case <-ctx.Done():
+						return nil, usage, ctx.Err()
+					case <-time.After(rateLimitWait):
+					}
+					lastErr = err
+					continue
+				}
+				return nil, usage, fmt.Errorf("llm: rate limit persists after cooldown (prompt likely exceeds the window): %w", err)
 			}
 			if errors.As(err, &apiErr) && apiErr.StatusCode >= 400 && apiErr.StatusCode < 500 {
 				return nil, usage, err // our request is wrong; retrying won't fix it
