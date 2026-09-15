@@ -98,7 +98,16 @@ Server: `go run ./cmd/server` loads env, opens a pgx pool, runs embedded goose m
 
 ## 12. Spike findings
 
-Recorded after the live run (see "Spike findings" in the PR body and below once run).
+Live run against the real API (idea: "AI bookkeeping for Nigerian SMEs", 7 calls total, no `blocked` responses observed):
+
+- **`/search` post evidence is strong.** Top hits include "Is there an AI bookkeeping tool that actually works?" and "I got tired of the $20/month struggle for AI tools" — exactly the demand signal the product sells. The evidence-quality gate (PRD §9 Phase 0) passes on post search.
+- **`/search-comments` is noisy and query-sensitive.** A literal-idea query ("AI bookkeeping for Nigerian SMEs") returned 0 items; the broad keyword "bookkeeping" returned 29. Top comment hits are loose matches (r/todayilearned, r/AITAH). Comment search alone is not evidence — the Phase 2 scorer is load-bearing, and LLM query expansion must produce broad keyword queries, not literal idea phrasing.
+- **`pages: 3` returned 29 comments (~10/page), not ~300.** The PRD's "10-30x evidence per call" hope from the `pages` lever does not hold at these settings; cost per validation is unchanged (billing is per call), but expected evidence volume per deep run is 3-10x lower than §5 assumed. Appendices A Q1/Q4 remain open with FetchLayer; query count per run may need to rise.
+- **`/search-communities` returned 10 items with `limit: 25`** in both runs — a practical ceiling lower than requested. Grounding works (returned real, relevant communities) but candidate lists are shorter than the PRD's "10-15" assumption.
+- **Identical queries return different communities across runs** — confirms the API is live/uncached end to end, and that the 24h fetch cache (Phase 2) is a real cost control.
+- **`/community-details` delivers the niche verdict signal:** r/nairobitechies = 44,413 members / 2,356 active.
+- **Latency:** 3-6s per call at `pages: 3`; the PRD's 6-concurrent/12-15s fetch window stays plausible.
+- Spike bugs found and fixed in `cmd/spike` (see commit "fix: spike walks calls by index"): appended calls after a `range` loop never ran, and the literal-idea comment query wasted a call.
 
 ## 13. Out of scope
 
