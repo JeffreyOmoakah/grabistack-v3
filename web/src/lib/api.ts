@@ -130,6 +130,15 @@ export async function getDashboard(page = 1): Promise<ListResponse> {
 }
 
 export async function getPublicReport(id: string): Promise<PublicReport> {
+  // The val_demo* namespace is the public, seeded showcase report. It is
+  // served identically in every mode, for every visitor, with no session
+  // and no database row: it is marketing content that happens to be a
+  // real captured report. Private reports live in their own id namespace;
+  // nothing user-specific is reachable through this branch.
+  if (id === mockReport.validation_id || id.startsWith("val_demo")) {
+    return { ...mockReport, validation_id: id };
+  }
+
   // Demo mode keeps the mock report so the marketing flow still works.
   if (isDemoMode()) {
     return { ...mockReport, validation_id: id };

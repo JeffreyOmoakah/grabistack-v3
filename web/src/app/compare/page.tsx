@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { useAuth } from "@clerk/nextjs";
 import {
   ArrowLeftIcon,
   Button,
@@ -11,9 +12,50 @@ import {
   Pill,
 } from "@/components/ui";
 import { createComparison, getDashboard } from "@/lib/api";
+import { isDemoMode } from "@/lib/demo-mode";
+import { mockComparison, mockDashboard } from "@/lib/mock-data";
 import type { ComparisonResponse, ValidationListItem } from "@/lib/types";
 
+// The public compare experience is built on the seeded examples only —
+// private dashboard data is never rendered to signed-out visitors.
+const seededItems = mockDashboard.validations.filter(
+  (v) => v.status === "completed"
+) as ValidationListItem[];
+
+function seededComparison(aId: string, bId: string): ComparisonResponse {
+  // Deterministic per (a,b) so a refresh reproduces the same result.
+  const forward = aId < bId;
+  const [first, second] = forward ? [aId, bId] : [bId, aId];
+  const base: ComparisonResponse = {
+    ...mockComparison,
+    id: `cmp_${first}_${second}`,
+  };
+  if (forward) return base;
+  // Same comparison, sides swapped: flip every winner literal.
+  const flip = (v: string) =>
+    v === "validation_a"
+      ? "validation_b"
+      : v === "validation_b"
+        ? "validation_a"
+        : v;
+  return {
+    ...base,
+    validation_a: base.validation_b,
+    validation_b: base.validation_a,
+    diff: {
+      ...base.diff,
+      stronger_demand: flip(base.diff.stronger_demand),
+      more_spending: flip(base.diff.more_spending),
+      more_pain: flip(base.diff.more_pain),
+      overall_winner: flip(base.diff.overall_winner),
+    },
+  };
+}
+
 export default function ComparePage() {
+  const { isSignedIn, isLoaded } = useAuth();
+  const live = isDemoMode() || isSignedIn === true;
+
   const [items, setItems] = useState<ValidationListItem[]>([]);
   const [aId, setAId] = useState("");
   const [bId, setBId] = useState("");
@@ -21,20 +63,38 @@ export default function ComparePage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // Signed-out visitors get the seeded comparison immediately — no fetch,
+  // no loading state, refresh-persistent by construction.
   useEffect(() => {
-    getDashboard(1).then((res) => {
-      const completed = res.validations.filter((v) => v.status === "completed");
-      setItems(completed);
-      if (completed.length >= 2) {
-        setAId(completed[0].id);
-        setBId(completed[1].id);
+    if (isLoaded && !live) {
+      setItems(seededItems);
+      if (seededItems.length >= 2) {
+        setAId(seededItems[0].id);
+        setBId(seededItems[1].id);
+        setResult(seededComparison(seededItems[0].id, seededItems[1].id));
       }
-    });
-  }, []);
+      return;
+    }
+    if (isLoaded && live) {
+      getDashboard(1).then((res) => {
+        const completed = res.validations.filter((v) => v.status === "completed");
+        setItems(completed);
+        if (completed.length >= 2) {
+          setAId(completed[0].id);
+          setBId(completed[1].id);
+        }
+      });
+    }
+  }, [isLoaded, live]);
 
   async function handleCompare() {
     if (!aId || !bId || aId === bId) {
       setError("Pick two different completed validations.");
+      return;
+    }
+    // Signed-out: recompute the seeded diff client-side (deterministic).
+    if (!live) {
+      setResult(seededComparison(aId, bId));
       return;
     }
     setLoading(true);
@@ -54,7 +114,6 @@ export default function ComparePage() {
   return (
     <main className="min-h-screen bg-cream-wash">
       <Container className="flex flex-col gap-8 px-5 py-10 sm:gap-10 sm:px-8 sm:py-16">
-        {/* Back to landing — full-width tap target on mobile, inline on larger screens */}
         <div>
           <Link
             href="/"
@@ -74,9 +133,14 @@ export default function ComparePage() {
             Put two validated ideas head to head — demand, spending signals, and pain
             volume side by side.
           </p>
+          {!live && (
+            <Pill className="mt-3 bg-canary-yellow text-ink">Example comparison</Pill>
+          )}
         </div>
 
-        {completed.length < 2 ? (
+        {!isLoaded ? (
+          <div className="p-10 text-center text-body-sm text-ash">Loading…</div>
+        ) : completed.length < 2 ? (
           <div className="rounded-xl border border-hairline bg-canvas-white p-8 text-center sm:p-10">
             <h2 className="text-subheading">Need two completed validations</h2>
             <p className="text-body-sm mx-auto mt-2 max-w-[420px] text-ash">
@@ -126,7 +190,7 @@ export default function ComparePage() {
               </p>
             )}
 
-            {result && <ComparisonResult result={result} />}
+            {result && <ComparisonResult result={result} signedIn={live} />}
           </>
         )}
       </Container>
@@ -167,7 +231,13 @@ function Selector({
   );
 }
 
-function ComparisonResult({ result }: { result: ComparisonResponse }) {
+function ComparisonResult({
+  result,
+  signedIn,
+}: {
+  result: ComparisonResponse;
+  signedIn: boolean;
+}) {
   const { validation_a: a, validation_b: b, diff } = result;
   const winnerIsA =
     diff.overall_winner === "validation_a" || diff.overall_winner === a.id;
@@ -201,6 +271,20 @@ function ComparisonResult({ result }: { result: ComparisonResponse }) {
           />
           <DiffStat label="More pain" value={diff.more_pain.replace("validation_", "Idea ")} />
         </div>
+        {!signedIn && (
+          <div className="mt-6 flex flex-col gap-3 sm:flex-row">
+            <ButtonLink href="/reports/val_demo1" variant="white" className="w-full sm:w-auto">
+              Read the full example report
+            </ButtonLink>
+            <ButtonLink
+              href="/sign-up"
+              variant="ghost-light"
+              className="w-full sm:w-auto"
+            >
+              Compare your own ideas — free
+            </ButtonLink>
+          </div>
+        )}
       </div>
     </div>
   );
