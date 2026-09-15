@@ -1,6 +1,10 @@
 # Phase 5 — Monetization & Extras (Polar, Re-validation, Comparison)
 
-> **Status:** In progress on `feat/phase-5-monetization-extras`
+> **Status:** Implemented on `feat/phase-5-monetization-extras`; fixture-only verification complete (see §7)
+
+## 0. Verification note (operator constraint honored)
+
+Per the operator's instruction, **no external API was called in this phase** — no FetchLayer, no LLM, no Polar. Verification came from: table-driven signature fixtures (both Polar secret schemes), fake Source + scripted-LLM pipeline tests, a docker-Postgres smoke with a locally signed webhook delivery, and DB-state assertions via psql. The one live-server smoke used `FETCHLAYER_API_KEY=unused` and a dead LLM URL on purpose.
 
 ## 1. Executive summary
 
@@ -41,3 +45,18 @@ Builds on merged Phase 2+3 (`main`). In scope: subscription tiers + gates, Polar
 - Checkout URL is config-composed, not a real Polar checkout session — swapping in the Polar REST call later is isolated to `internal/billing/checkout.go` and documented there.
 - Legacy-vs-new secret scheme detection is by trying both keys — one wasted HMAC per delivery in the legacy case, negligible.
 - Local-time dependence in timestamp tolerance — tolerance window (5 min) is generous relative to clock skew.
+
+## 7. Smoke results (2026-09-15, test data only)
+
+Docker Postgres on :5433, server booted with `FETCHLAYER_API_KEY=unused` and a dead LLM URL:
+
+- Migration 003 (`webhook_events`) applied live; re-boot idempotent.
+- Free user upserted via `/v1/me` → signed `subscription.created` delivery (Python-built Standard Webhooks signature over the exact body bytes) → **202**, `users.subscription = pro`, `polar_customer_id = cust_smoke_1` linked.
+- Replayed delivery → **202**, exactly one `webhook_events` row (INV-9 holds live).
+- Forged signature → **403**, no state change (INV-8 holds live).
+- Next `POST /v1/validations` as the upgraded user → **`"depth":"deep"`** with the monthly gate active.
+- `GET /v1/billing/checkout-url?tier=pro` → composed Polar URL with the configured product id.
+- One routing defect caught by the smoke: `Register` used absolute `/v1/...` patterns inside the `/v1` subtree (→ `/v1/v1/...` 404s); fixed to relative patterns with the tests now mounting under `/v1` to mirror production.
+- The pro-tier job then hit the intentionally-dead LLM URL and failed honestly with `scoring failed` — expected, since the operator asked for zero LLM usage.
+
+Test totals: 21 billing tests (7 signature + 11 webhook/checkout + tier logic), 8 new Phase 5 validations tests, full suite 47 tests green, `go build`/`go vet`/`gofmt` clean.

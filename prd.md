@@ -568,9 +568,9 @@ Phases are ordered so the riskiest unknown — real FetchLayer response quality 
 
 ### Phase 5 — Monetization & extras
 
-- [ ] Polar.sh checkout + webhook handler
-- [ ] Re-validation with delta (uses `sort: new` + `time` window)
-- [ ] Comparison view
+- [x] Polar.sh checkout + webhook handler — Standard Webhooks signature verification (both Polar secret schemes: raw `whsec_` and legacy base64), insert-first idempotency on `webhook_events`, customer→user linking by id then email. Checkout URL composed from env config; swapping in Polar's REST create-checkout-session is isolated to one handler. **Live-smoked with locally signed test deliveries** (no Polar account needed).
+- [x] Re-validation with delta (uses `sort: new` + `time` window) — parent queries/subreddits reused verbatim (no new LLM expansion), coarsest-enum window + local `createdAt` filter per §4.5 fallback, delta doc on the child row, consumes a monthly quota slot. Pro/Team only.
+- [x] Comparison view — server-side diff over stored summaries (no LLM): demand rank, spending, pain; axis winners as the frontend mock's `validation_a`/`validation_b` literals; persisted in `comparisons`. **Fixture-only phase: zero FetchLayer/LLM calls** — everything above is proven with fake sources, scripted LLM doubles, locally signed webhook fixtures, and a docker-Postgres smoke.
 
 ### Future (Phase 6+)
 
