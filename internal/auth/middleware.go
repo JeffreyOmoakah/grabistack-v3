@@ -18,9 +18,10 @@ const userKey ctxKey = "auth.user"
 
 // User is the resolved identity on the request context.
 type User struct {
-	ID      string // internal users.id — the only ID foreign keys care about
-	Email   string
-	ClerkID string
+	ID           string // internal users.id — the only ID foreign keys care about
+	Email        string
+	ClerkID      string
+	Subscription string // free | pro | team — resolved at upsert time (Phase 5)
 }
 
 // FromContext returns the authenticated user, or nil for anonymous.

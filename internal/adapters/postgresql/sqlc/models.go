@@ -110,3 +110,9 @@ type Validation struct {
 	CreatedAt   pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt   pgtype.Timestamptz `json:"updated_at"`
 }
+
+type WebhookEvent struct {
+	ID         string             `json:"id"`
+	Provider   string             `json:"provider"`
+	ReceivedAt pgtype.Timestamptz `json:"received_at"`
+}

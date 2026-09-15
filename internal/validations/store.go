@@ -31,6 +31,13 @@ type Store interface {
 	UpdateProgress(ctx context.Context, id, status, step string, queries, subreddits, result, summary json.RawMessage, errMsg *string) error
 	CountMonthlyBilledCalls(ctx context.Context) (int64, error)
 	UpsertUser(ctx context.Context, clerkID, email string) (sqlc.User, error)
+	GetUserByID(ctx context.Context, id string) (sqlc.User, error)
+	SetUserSubscription(ctx context.Context, userID, subscription string, polarCustomerID *string) error
+	RecordWebhookEvent(ctx context.Context, id, provider string) error
+	CountByUserThisMonth(ctx context.Context, userID string) (int64, error)
+	GetValidationWithUser(ctx context.Context, id string) (sqlc.GetValidationWithUserRow, error)
+	ListCompletedByIDs(ctx context.Context, ids []string) ([]sqlc.Validation, error)
+	InsertComparison(ctx context.Context, userID, aID, bID string) (sqlc.Comparison, error)
 }
 
 // NewPool opens the application connection pool. The schema is migrated at
@@ -114,6 +121,52 @@ func (s *Store_) CountMonthlyBilledCalls(ctx context.Context) (int64, error) {
 
 func (s *Store_) UpsertUser(ctx context.Context, clerkID, email string) (sqlc.User, error) {
 	return s.q.UpsertUser(ctx, sqlc.UpsertUserParams{ClerkID: clerkID, Email: email})
+}
+
+func (s *Store_) GetUserByID(ctx context.Context, id string) (sqlc.User, error) {
+	return s.q.GetUserByID(ctx, id)
+}
+
+func (s *Store_) SetUserSubscription(ctx context.Context, userID, subscription string, polarCustomerID *string) error {
+	// sqlc renders COALESCE($3::text, ...) as an unnamed third param; nil
+	// pointer maps to SQL NULL so the existing customer id is preserved.
+	p := sqlc.SetUserSubscriptionParams{ID: userID, Subscription: subscription}
+	if polarCustomerID != nil {
+		p.Column3 = *polarCustomerID
+	}
+	return s.q.SetUserSubscription(ctx, p)
+}
+
+func (s *Store_) RecordWebhookEvent(ctx context.Context, id, provider string) error {
+	return s.q.InsertWebhookEvent(ctx, sqlc.InsertWebhookEventParams{ID: id, Provider: provider})
+}
+
+func (s *Store_) CountByUserThisMonth(ctx context.Context, userID string) (int64, error) {
+	return s.q.CountValidationsByUserThisMonth(ctx, userID)
+}
+
+func (s *Store_) GetValidationWithUser(ctx context.Context, id string) (sqlc.GetValidationWithUserRow, error) {
+	row, err := s.q.GetValidationWithUser(ctx, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return row, ErrNotFound
+	}
+	return row, err
+}
+
+func (s *Store_) ListCompletedByIDs(ctx context.Context, ids []string) ([]sqlc.Validation, error) {
+	return s.q.ListCompletedByIDs(ctx, ids)
+}
+
+func (s *Store_) InsertComparison(ctx context.Context, userID, aID, bID string) (sqlc.Comparison, error) {
+	return s.q.InsertComparison(ctx, sqlc.InsertComparisonParams{UserID: userID, ValidationAID: aID, ValidationBID: bID})
+}
+
+// pgTextPtr maps a Go string pointer to pgtype.Text (nil → invalid).
+func pgTextPtr(s *string) pgtype.Text {
+	if s == nil {
+		return pgtype.Text{}
+	}
+	return pgtype.Text{String: *s, Valid: true}
 }
 
 // ---- reddit.CacheStore + reddit.UsageRecorder adapters (DB-backed) ----
