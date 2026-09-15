@@ -7,7 +7,11 @@ const isProtected = createRouteMatcher([
   "/dashboard(.*)",
   "/new",
   "/validations(.*)",
-  "/compare",
+  // /compare is intentionally PUBLIC (product decision): the page shows
+  // seeded example comparisons to signed-out visitors and the live tool to
+  // signed-in ones. The Go API still enforces auth on POST /v1/compare and
+  // every other private endpoint server-side — this matcher only decides
+  // whether the Next.js layer redirects to sign-in.
 ]);
 
 export default CLERK_PUBLISHABLE_KEY
