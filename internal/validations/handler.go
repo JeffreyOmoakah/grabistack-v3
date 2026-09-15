@@ -331,11 +331,20 @@ func (h *Handlers) status(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Audit M-5: the persisted error can carry upstream provider detail
+	// (FetchLayer/LLM API bodies). Log the full text server-side and give
+	// the client a generic message.
+	errMsg := ""
+	if row.Error.String != "" {
+		log.Printf("handler: validation %s error detail: %s", row.ID, row.Error.String)
+		errMsg = "Something went wrong while processing this validation."
+	}
+
 	writeJSON(w, http.StatusOK, statusResponse{
 		ID:        row.ID,
 		Status:    row.Status,
 		Step:      row.Step.String,
-		Error:     row.Error.String,
+		Error:     errMsg,
 		Result:    omitEmptyJSON(row.Result),
 		Summary:   omitEmptyJSON(row.Summary),
 		CreatedAt: row.CreatedAt.Time.UTC().Format(time.RFC3339),
@@ -395,11 +404,22 @@ func (h *Handlers) dashboard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+	// Pagination bounds (audit M-4): reject non-numeric values instead of
+	// silently coercing to 1, and clamp the page so (page-1)*perPage can
+	// never wrap int32's negative range on the way to the SQL OFFSET.
+	page, err := strconv.Atoi(r.URL.Query().Get("page"))
+	if r.URL.Query().Get("page") != "" && err != nil {
+		writeErr(w, http.StatusBadRequest, "page must be a positive integer")
+		return
+	}
 	if page < 1 {
 		page = 1
 	}
 	const perPage = 20
+	const maxPage = 1000
+	if page > maxPage {
+		page = maxPage
+	}
 
 	rows, err := h.store.ListByUser(r.Context(), user.ID, perPage+1, int32((page-1)*perPage))
 	if err != nil {
