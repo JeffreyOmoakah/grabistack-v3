@@ -15,17 +15,21 @@ import (
 // ErrBudgetGone wraps reddit.ErrBudgetExhausted for the report doc.
 var ErrBudgetGone = reddit.ErrBudgetExhausted
 
-// Service runs the evidence pipeline for one validation.
+// Service runs the evidence pipeline for one validation. It holds the
+// inner Source, the shared cache, and usage recording; the per-run Budget
+// is built fresh per job from the run's tier (shallow 8 / deep 20 calls).
 type Service struct {
 	store     Store
-	source    *reddit.TrackedSource
+	inner     reddit.Source
+	cache     reddit.CacheStore
+	usage     reddit.UsageRecorder
 	llm       *llm.Client
 	MaxScored int // heuristic prefilter cap (PRD v3.1 §5 step 4; default 400)
 }
 
-// NewService wires the pipeline.
-func NewService(store Store, source *reddit.TrackedSource, client *llm.Client) *Service {
-	return &Service{store: store, source: source, llm: client, MaxScored: 400}
+// NewService wires the pipeline. cache and usage may be nil (e2e without a DB).
+func NewService(store Store, inner reddit.Source, cache reddit.CacheStore, usage reddit.UsageRecorder, client *llm.Client) *Service {
+	return &Service{store: store, inner: inner, cache: cache, usage: usage, llm: client, MaxScored: 400}
 }
 
 // Run executes all stages for a validation row that already exists in
@@ -35,6 +39,10 @@ func (s *Service) Run(ctx context.Context, id, idea, ideaContext, depth string) 
 	if s.MaxScored <= 0 {
 		s.MaxScored = 400
 	}
+
+	// Per-run budget from the tier: cache hits never consume it (INV-1),
+	// live calls take tokens, exhaustion degrades to partial evidence.
+	src := reddit.NewTrackedSource(s.inner, s.cache, reddit.NewBudget(depth), s.usage)
 
 	if err := s.store.UpdateStatus(ctx, id, StatusProcessing, StepExpandingQueries); err != nil {
 		return fmt.Errorf("pipeline: mark processing: %w", err)
@@ -51,7 +59,7 @@ func (s *Service) Run(ctx context.Context, id, idea, ideaContext, depth string) 
 	}
 
 	// ---- Stage 2: community resolution (FetchLayer /search-communities) ----
-	communities, partialCommunities, err := s.resolveCommunities(ctx, id, candidates, queries)
+	communities, partialCommunities, err := s.resolveCommunities(ctx, src, id, candidates, queries)
 	if err != nil {
 		return s.fail(ctx, id, fmt.Sprintf("community resolution failed: %v", err))
 	}
@@ -65,7 +73,7 @@ func (s *Service) Run(ctx context.Context, id, idea, ideaContext, depth string) 
 	}
 
 	// ---- Stage 3: evidence fetch (budgeted, cached, concurrent, deduped) ----
-	comments, posts, partialFetch := s.fetchEvidence(ctx, id, queries, communities, depth)
+	comments, posts, partialFetch := s.fetchEvidence(ctx, src, id, queries, communities, depth)
 	if len(comments) == 0 && len(posts) == 0 {
 		// Honest cold case: still produce a report (PRD §8 "No results").
 		return s.finishWithEvidence(ctx, id, idea, queries, subNames, nil, partialFetch || partialCommunities)
@@ -140,7 +148,7 @@ func (s *Service) expandQueries(ctx context.Context, idea, ideaContext string) (
 // resolveCommunities grounds the LLM's subreddit guesses in real ones
 // (PRD §3 step 4). Budget exhaustion here is not an error: empty/short
 // candidate lists fall back to global comment search.
-func (s *Service) resolveCommunities(ctx context.Context, id string, candidates, queries []string) ([]reddit.Community, bool, error) {
+func (s *Service) resolveCommunities(ctx context.Context, src *reddit.TrackedSource, id string, candidates, queries []string) ([]reddit.Community, bool, error) {
 	if len(candidates) == 0 && len(queries) == 0 {
 		return nil, false, nil
 	}
@@ -148,7 +156,7 @@ func (s *Service) resolveCommunities(ctx context.Context, id string, candidates,
 	if probe == "" {
 		probe = strings.Join(queries, " ")
 	}
-	res, err := s.source.SearchCommunities(ctx, id, reddit.SearchCommunitiesParams{Query: probe, Limit: 25, Pages: 1})
+	res, err := src.SearchCommunities(ctx, id, reddit.SearchCommunitiesParams{Query: probe, Limit: 25, Pages: 1})
 	if errors.Is(err, reddit.ErrBudgetExhausted) {
 		return nil, true, nil
 	}
@@ -167,7 +175,7 @@ func (s *Service) resolveCommunities(ctx context.Context, id string, candidates,
 // expanded queries (global + top resolved subreddits), post search for
 // thread titles, deep-only /post deep-dives. Dedups by comment ID and
 // checks blocked on every response (INV-6).
-func (s *Service) fetchEvidence(ctx context.Context, id string, queries []string, communities []reddit.Community, depth string) ([]reddit.Comment, []reddit.Post, bool) {
+func (s *Service) fetchEvidence(ctx context.Context, src *reddit.TrackedSource, id string, queries []string, communities []reddit.Community, depth string) ([]reddit.Comment, []reddit.Post, bool) {
 	var (
 		mu       sync.Mutex
 		seen     = map[string]bool{}
@@ -211,7 +219,7 @@ func (s *Service) fetchEvidence(ctx context.Context, id string, queries []string
 			sem <- struct{}{}
 			defer func() { <-sem }()
 
-			res, err := s.source.SearchComments(ctx, id, reddit.SearchCommentsParams{
+			res, err := src.SearchComments(ctx, id, reddit.SearchCommentsParams{
 				Query: j.query, Subreddit: j.sub, Sort: "relevance", Time: timeFilter, Limit: limit, Pages: pages,
 			})
 			mu.Lock()
@@ -246,7 +254,7 @@ func (s *Service) fetchEvidence(ctx context.Context, id string, queries []string
 		postLimit = 3
 	}
 	for i := 0; i < postLimit && i < len(queries); i++ {
-		res, err := s.source.Search(ctx, id, reddit.SearchPostsParams{
+		res, err := src.Search(ctx, id, reddit.SearchPostsParams{
 			Query: queries[i], Sort: "relevance", Time: timeFilter, Limit: 50, Pages: 2,
 		})
 		if errors.Is(err, reddit.ErrBudgetExhausted) {

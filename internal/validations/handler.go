@@ -39,12 +39,17 @@ type Router interface {
 	Get(pattern string, handlerFn http.HandlerFunc)
 }
 
-// Register mounts the routes. The mux has the auth middleware applied to
-// /v1 except /validations/{id}/report, which is public (PRD §4.2).
-func (h *Handlers) Register(r Router) {
+// RegisterPublic mounts the public report route (no auth — PRD §4.2: the
+// only endpoint anyone with the link may call).
+func (h *Handlers) RegisterPublic(r Router) {
+	r.Get("/validations/{id}/report", h.publicReport)
+}
+
+// RegisterPrivate mounts the authenticated routes (auth middleware must be
+// active on this mux).
+func (h *Handlers) RegisterPrivate(r Router) {
 	r.Post("/validations", h.create)
 	r.Get("/validations/{id}", h.status)
-	r.Get("/validations/{id}/report", h.publicReport)
 	r.Get("/dashboard/validations", h.dashboard)
 	r.Get("/me", h.me)
 }

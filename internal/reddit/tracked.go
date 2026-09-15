@@ -42,13 +42,21 @@ func (t *TrackedSource) record(ctx context.Context, ep Endpoint, validationID st
 // take spends budget for a live call.
 func (t *TrackedSource) take(ep Endpoint) error { return t.budget.Take(ep) }
 
+// cacheGet looks up the cache, tolerating a nil store (always a miss then).
+func (t *TrackedSource) cacheGet(ctx context.Context, key string) (CacheEntry, error) {
+	if t.cache == nil {
+		return CacheEntry{}, ErrCacheMiss
+	}
+	return t.cache.GetFetchCache(ctx, key)
+}
+
 // Search implements Source with cache → budget → live → store.
 func (t *TrackedSource) Search(ctx context.Context, validationID string, p SearchPostsParams) (SearchPostsResult, error) {
 	const ep = EpSearch
 	params := map[string]any{"query": p.Query, "subreddit": p.Subreddit, "sort": p.Sort, "time": p.Time, "limit": p.Limit, "pages": p.Pages}
 	key := CacheKey(string(ep), params)
 
-	if entry, err := t.cache.GetFetchCache(ctx, key); err == nil {
+	if entry, err := t.cacheGet(ctx, key); err == nil {
 		var res SearchPostsResult
 		if json.Unmarshal(entry.Response, &res) == nil {
 			t.record(ctx, ep, validationID, true, entry.Blocked, 0)
@@ -75,7 +83,7 @@ func (t *TrackedSource) SearchComments(ctx context.Context, validationID string,
 	params := map[string]any{"query": p.Query, "subreddit": p.Subreddit, "sort": p.Sort, "time": p.Time, "limit": p.Limit, "pages": p.Pages}
 	key := CacheKey(string(ep), params)
 
-	if entry, err := t.cache.GetFetchCache(ctx, key); err == nil {
+	if entry, err := t.cacheGet(ctx, key); err == nil {
 		var res SearchCommentsResult
 		if json.Unmarshal(entry.Response, &res) == nil {
 			t.record(ctx, ep, validationID, true, entry.Blocked, 0)
@@ -102,7 +110,7 @@ func (t *TrackedSource) SearchCommunities(ctx context.Context, validationID stri
 	params := map[string]any{"query": p.Query, "limit": p.Limit, "pages": p.Pages}
 	key := CacheKey(string(ep), params)
 
-	if entry, err := t.cache.GetFetchCache(ctx, key); err == nil {
+	if entry, err := t.cacheGet(ctx, key); err == nil {
 		var res SearchCommunitiesResult
 		if json.Unmarshal(entry.Response, &res) == nil {
 			t.record(ctx, ep, validationID, true, entry.Blocked, 0)
@@ -129,7 +137,7 @@ func (t *TrackedSource) CommunityDetails(ctx context.Context, validationID strin
 	params := map[string]any{"subreddit": p.Subreddit}
 	key := CacheKey(string(ep), params)
 
-	if entry, err := t.cache.GetFetchCache(ctx, key); err == nil {
+	if entry, err := t.cacheGet(ctx, key); err == nil {
 		var res CommunityDetailsResult
 		if json.Unmarshal(entry.Response, &res) == nil {
 			t.record(ctx, ep, validationID, true, entry.Blocked, 0)
@@ -156,7 +164,7 @@ func (t *TrackedSource) PostThread(ctx context.Context, validationID string, p P
 	params := map[string]any{"url": p.URL, "depth": p.Depth, "pages": p.Pages}
 	key := CacheKey(string(ep), params)
 
-	if entry, err := t.cache.GetFetchCache(ctx, key); err == nil {
+	if entry, err := t.cacheGet(ctx, key); err == nil {
 		var res PostThreadResult
 		if json.Unmarshal(entry.Response, &res) == nil {
 			t.record(ctx, ep, validationID, true, entry.Blocked, 0)
@@ -186,6 +194,9 @@ func (t *TrackedSource) store(ctx context.Context, key, endpoint string, params 
 	}
 	paramsBlob, err := json.Marshal(params)
 	if err != nil {
+		return
+	}
+	if t.cache == nil {
 		return
 	}
 	storeErr := t.cache.PutFetchCache(ctx, CacheEntry{Response: blob, Blocked: blocked}, key, endpoint, paramsBlob, 24*time.Hour)
