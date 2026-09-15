@@ -23,6 +23,10 @@ RETURNING *;
 -- Ownership: user_id in WHERE so foreign IDs return no rows (PRD v3.1 §5).
 SELECT * FROM validations WHERE id = $1 AND user_id = $2 LIMIT 1;
 
+-- name: GetValidationPublic :one
+-- Public report lookup: no ownership filter (PRD v3.1 §5 — only /report is public).
+SELECT * FROM validations WHERE id = $1 LIMIT 1;
+
 -- name: ListValidationsByUser :many
 -- Dashboard list, newest first; pagination via LIMIT/OFFSET (20 per page).
 SELECT * FROM validations

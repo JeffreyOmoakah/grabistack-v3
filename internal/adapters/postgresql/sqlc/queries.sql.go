@@ -157,6 +157,37 @@ func (q *Queries) GetValidation(ctx context.Context, arg GetValidationParams) (V
 	return i, err
 }
 
+const getValidationPublic = `-- name: GetValidationPublic :one
+SELECT id, user_id, parent_id, idea, context, status, step, depth, queries, subreddits, result, summary, delta, error, fetch_calls, fetch_cached, created_at, updated_at FROM validations WHERE id = $1 LIMIT 1
+`
+
+// Public report lookup: no ownership filter (PRD v3.1 §5 — only /report is public).
+func (q *Queries) GetValidationPublic(ctx context.Context, id string) (Validation, error) {
+	row := q.db.QueryRow(ctx, getValidationPublic, id)
+	var i Validation
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.ParentID,
+		&i.Idea,
+		&i.Context,
+		&i.Status,
+		&i.Step,
+		&i.Depth,
+		&i.Queries,
+		&i.Subreddits,
+		&i.Result,
+		&i.Summary,
+		&i.Delta,
+		&i.Error,
+		&i.FetchCalls,
+		&i.FetchCached,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const insertFetchUsage = `-- name: InsertFetchUsage :exec
 
 INSERT INTO fetch_usage (validation_id, endpoint, cached, blocked, status_code, latency_ms)
