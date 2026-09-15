@@ -1,8 +1,10 @@
-// Command server is Grabistack's backend entrypoint. Phase 1 scope: boot
-// the database, migrate, serve /healthz. The Phase 3 API surface mounts on
-// the same mux.
+// Command server is Grabistack's backend entrypoint. Phase 2+3 scope: boot
+// the database, migrate, and serve the /v1 API with the in-process pipeline
+// worker. The Phase 5 surface (revalidate, compare, billing) mounts later.
 //
-// Required env: DATABASE_URL (PRD .env.example). Optional: PORT (8080).
+// Required env: DATABASE_URL, API_SHARED_SECRET, FETCHLAYER_API_KEY,
+// LLM_API_URL, LLM_API_KEY, LLM_MODEL. Optional: PORT (8080),
+// FETCHLAYER_MONTHLY_CALL_CEILING (circuit breaker), PIPELINE_MAX_SCORED.
 package main
 
 import (
@@ -15,14 +17,20 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
-	_ "github.com/jackc/pgx/v5/stdlib" // database/sql driver for pgx
+	"github.com/jackc/pgx/v5/pgxpool"
+	_ "github.com/jackc/pgx/v5/stdlib" // database/sql driver for goose migrations
 
 	"github.com/JeffreyOmoakah/grabistack-v3/internal/adapters/postgresql/migrations"
+	"github.com/JeffreyOmoakah/grabistack-v3/internal/auth"
+	"github.com/JeffreyOmoakah/grabistack-v3/internal/reddit"
+	"github.com/JeffreyOmoakah/grabistack-v3/internal/validations"
+	"github.com/JeffreyOmoakah/grabistack-v3/pkg/llm"
 )
 
 func main() {
@@ -31,10 +39,25 @@ func main() {
 	}
 }
 
+// userSync adapts validations.Store to the auth middleware's UserSyncer.
+type userSync struct{ store validations.Store }
+
+func (u userSync) UpsertUser(ctx context.Context, clerkID, email string) (string, error) {
+	row, err := u.store.UpsertUser(ctx, clerkID, email)
+	if err != nil {
+		return "", err
+	}
+	return row.ID, nil
+}
+
 func run() error {
 	dbURL := os.Getenv("DATABASE_URL")
 	if dbURL == "" {
 		return errors.New("DATABASE_URL is required (see .env.example)")
+	}
+	sharedSecret := os.Getenv("API_SHARED_SECRET")
+	if sharedSecret == "" {
+		log.Println("server: WARNING — API_SHARED_SECRET is empty; dev identity mode is ON (X-Dev-User-Id header required per request)")
 	}
 	port := os.Getenv("PORT")
 	if port == "" {
@@ -44,31 +67,78 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	// database/sql over the pgx stdlib driver: one pool serves both the
-	// goose migration runner (*sql.DB) and the sqlc-generated queries
-	// (DBTX). A native pgx.Pool would need a second connection for goose.
-	pool, err := sql.Open("pgx", dbURL)
+	// App pool: pgx native (sqlc's configured sql_package). One pool serves
+	// every sqlc query, the cache, and usage accounting.
+	poolCfg, err := pgxpool.ParseConfig(dbURL)
 	if err != nil {
-		return fmt.Errorf("open database: %w", err)
+		return fmt.Errorf("parse DATABASE_URL: %w", err)
+	}
+	poolCfg.MaxConns = 10
+	pool, err := pgxpool.NewWithConfig(ctx, poolCfg)
+	if err != nil {
+		return fmt.Errorf("open database pool: %w", err)
 	}
 	defer pool.Close()
-	pool.SetMaxOpenConns(10)
-	pool.SetMaxIdleConns(5)
-	pool.SetConnMaxLifetime(30 * time.Minute)
 
 	pingCtx, pingCancel := context.WithTimeout(ctx, 10*time.Second)
 	defer pingCancel()
-	if err := pool.PingContext(pingCtx); err != nil {
+	if err := pool.Ping(pingCtx); err != nil {
 		return fmt.Errorf("database unreachable: %w", err)
 	}
 
-	// Migrate on boot (PRD §5: single-process deployment migrates itself).
+	// Migrations: goose wants database/sql, so take one stdlib connection
+	// from the same DATABASE_URL, migrate, and close it.
+	sqlDB, err := sql.Open("pgx", dbURL)
+	if err != nil {
+		return fmt.Errorf("open migration connection: %w", err)
+	}
 	migCtx, migCancel := context.WithTimeout(ctx, 60*time.Second)
-	defer migCancel()
-	if err := migrations.Up(migCtx, pool); err != nil {
+	err = migrations.Up(migCtx, sqlDB)
+	migCancel()
+	sqlDB.Close()
+	if err != nil {
 		return fmt.Errorf("apply migrations: %w", err)
 	}
 	log.Println("server: migrations applied")
+
+	// LLM client (PRD v3.1: cost metrics are first-class; the sink feeds
+	// e2e accounting and later per-validation token totals).
+	llmCfg, err := llm.LoadConfig()
+	if err != nil {
+		return fmt.Errorf("LLM config: %w", err)
+	}
+	llmClient := llm.New(llmCfg)
+
+	// FetchLayer source behind the cost-control decorator.
+	redditCfg, err := reddit.LoadConfig()
+	if err != nil {
+		return fmt.Errorf("FetchLayer config: %w", err)
+	}
+	live := reddit.NewFetchLayerClient(redditCfg)
+	dbStore := validations.NewDBStore(pool)
+	store := validations.NewStore(pool)
+
+	// Pipeline + worker (in-process per PRD v3.1 §5). The service builds a
+	// fresh per-run budgeted source per job (shallow 8 / deep 20 calls).
+	svc := validations.NewService(store, live, dbStore, dbStore, llmClient)
+	if raw := os.Getenv("PIPELINE_MAX_SCORED"); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+			svc.MaxScored = n
+		}
+	}
+	worker := validations.NewWorker(svc, ctx, 4)
+
+	// API surface.
+	ceiling := int64(0)
+	if raw := os.Getenv("FETCHLAYER_MONTHLY_CALL_CEILING"); raw != "" {
+		if n, err := strconv.ParseInt(raw, 10, 64); err == nil && n > 0 {
+			ceiling = n
+		}
+	}
+	handlers := validations.NewHandlers(store, worker, validations.HandlerConfig{
+		FreeDailyLimit:     1,
+		MonthlyCallCeiling: ceiling,
+	})
 
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID, middleware.RealIP, middleware.Recoverer)
@@ -76,7 +146,16 @@ func run() error {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
 	})
-	// Phase 3 note: the /v1 API surface mounts here.
+
+	// /v1 with the shared-secret gate; the public report route is mounted
+	// before the gate (PRD §4.2: reports are public).
+	r.Route("/v1", func(v1 chi.Router) {
+		handlers.RegisterPublic(v1) // GET /validations/{id}/report — no gate
+		v1.Group(func(priv chi.Router) {
+			priv.Use(auth.Middleware(sharedSecret, userSync{store}))
+			handlers.RegisterPrivate(priv)
+		})
+	})
 
 	srv := &http.Server{
 		Addr:              ":" + port,
@@ -98,6 +177,7 @@ func run() error {
 		return fmt.Errorf("listen: %w", err)
 	case <-ctx.Done():
 		log.Println("server: shutdown signal received")
+		worker.Drain(30 * time.Second)
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		if err := srv.Shutdown(shutdownCtx); err != nil {

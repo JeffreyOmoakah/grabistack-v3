@@ -11,6 +11,53 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const countMonthlyBilledCalls = `-- name: CountMonthlyBilledCalls :one
+SELECT COUNT(*) FROM fetch_usage
+WHERE cached = FALSE AND created_at >= date_trunc('month', NOW())
+`
+
+// Circuit breaker input: non-cached (billed) calls this calendar month.
+func (q *Queries) CountMonthlyBilledCalls(ctx context.Context) (int64, error) {
+	row := q.db.QueryRow(ctx, countMonthlyBilledCalls)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countUsageByValidationBlocked = `-- name: CountUsageByValidationBlocked :one
+SELECT COUNT(*) FROM fetch_usage WHERE validation_id = $1 AND blocked = TRUE
+`
+
+func (q *Queries) CountUsageByValidationBlocked(ctx context.Context, validationID pgtype.Text) (int64, error) {
+	row := q.db.QueryRow(ctx, countUsageByValidationBlocked, validationID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countUsageByValidationCached = `-- name: CountUsageByValidationCached :one
+SELECT COUNT(*) FROM fetch_usage WHERE validation_id = $1 AND cached = TRUE
+`
+
+func (q *Queries) CountUsageByValidationCached(ctx context.Context, validationID pgtype.Text) (int64, error) {
+	row := q.db.QueryRow(ctx, countUsageByValidationCached, validationID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countValidationsByUser = `-- name: CountValidationsByUser :one
+SELECT COUNT(*) FROM validations WHERE user_id = $1
+`
+
+// Dashboard pagination total.
+func (q *Queries) CountValidationsByUser(ctx context.Context, userID string) (int64, error) {
+	row := q.db.QueryRow(ctx, countValidationsByUser, userID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countValidationsByUserToday = `-- name: CountValidationsByUserToday :one
 SELECT COUNT(*) FROM validations
 WHERE user_id = $1 AND created_at >= date_trunc('day', NOW())
@@ -65,6 +112,27 @@ func (q *Queries) CreateValidation(ctx context.Context, arg CreateValidationPara
 		&i.CreatedAt,
 		&i.UpdatedAt,
 	)
+	return i, err
+}
+
+const getFetchCache = `-- name: GetFetchCache :one
+
+SELECT response, blocked, fetched_at
+FROM fetch_cache
+WHERE request_hash = $1::text AND expires_at > NOW()
+`
+
+type GetFetchCacheRow struct {
+	Response  []byte             `json:"response"`
+	Blocked   bool               `json:"blocked"`
+	FetchedAt pgtype.Timestamptz `json:"fetched_at"`
+}
+
+// ---- Fetch cache (PRD v3.1 section 5: cache hit = zero credits) ----
+func (q *Queries) GetFetchCache(ctx context.Context, dollar_1 string) (GetFetchCacheRow, error) {
+	row := q.db.QueryRow(ctx, getFetchCache, dollar_1)
+	var i GetFetchCacheRow
+	err := row.Scan(&i.Response, &i.Blocked, &i.FetchedAt)
 	return i, err
 }
 
@@ -123,6 +191,65 @@ func (q *Queries) GetValidation(ctx context.Context, arg GetValidationParams) (V
 	return i, err
 }
 
+const getValidationPublic = `-- name: GetValidationPublic :one
+SELECT id, user_id, parent_id, idea, context, status, step, depth, queries, subreddits, result, summary, delta, error, fetch_calls, fetch_cached, created_at, updated_at FROM validations WHERE id = $1 LIMIT 1
+`
+
+// Public report lookup: no ownership filter (PRD v3.1 §5 — only /report is public).
+func (q *Queries) GetValidationPublic(ctx context.Context, id string) (Validation, error) {
+	row := q.db.QueryRow(ctx, getValidationPublic, id)
+	var i Validation
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.ParentID,
+		&i.Idea,
+		&i.Context,
+		&i.Status,
+		&i.Step,
+		&i.Depth,
+		&i.Queries,
+		&i.Subreddits,
+		&i.Result,
+		&i.Summary,
+		&i.Delta,
+		&i.Error,
+		&i.FetchCalls,
+		&i.FetchCached,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const insertFetchUsage = `-- name: InsertFetchUsage :exec
+
+INSERT INTO fetch_usage (validation_id, endpoint, cached, blocked, status_code, latency_ms)
+VALUES ($1, $2, $3, $4, $5, $6)
+`
+
+type InsertFetchUsageParams struct {
+	ValidationID pgtype.Text `json:"validation_id"`
+	Endpoint     string      `json:"endpoint"`
+	Cached       bool        `json:"cached"`
+	Blocked      bool        `json:"blocked"`
+	StatusCode   pgtype.Int4 `json:"status_code"`
+	LatencyMs    pgtype.Int4 `json:"latency_ms"`
+}
+
+// ---- Usage accounting (budget + circuit breaker input) ----
+func (q *Queries) InsertFetchUsage(ctx context.Context, arg InsertFetchUsageParams) error {
+	_, err := q.db.Exec(ctx, insertFetchUsage,
+		arg.ValidationID,
+		arg.Endpoint,
+		arg.Cached,
+		arg.Blocked,
+		arg.StatusCode,
+		arg.LatencyMs,
+	)
+	return err
+}
+
 const listValidationsByUser = `-- name: ListValidationsByUser :many
 SELECT id, user_id, parent_id, idea, context, status, step, depth, queries, subreddits, result, summary, delta, error, fetch_calls, fetch_cached, created_at, updated_at FROM validations
 WHERE user_id = $1
@@ -174,6 +301,77 @@ func (q *Queries) ListValidationsByUser(ctx context.Context, arg ListValidations
 		return nil, err
 	}
 	return items, nil
+}
+
+const putFetchCache = `-- name: PutFetchCache :exec
+INSERT INTO fetch_cache (request_hash, endpoint, params, response, blocked, fetched_at, expires_at)
+VALUES ($1, $2, $3, $4, $5, NOW(), $6)
+ON CONFLICT (request_hash) DO UPDATE
+SET response = EXCLUDED.response,
+    blocked = EXCLUDED.blocked,
+    fetched_at = NOW(),
+    expires_at = EXCLUDED.expires_at
+`
+
+type PutFetchCacheParams struct {
+	RequestHash string             `json:"request_hash"`
+	Endpoint    string             `json:"endpoint"`
+	Params      []byte             `json:"params"`
+	Response    []byte             `json:"response"`
+	Blocked     bool               `json:"blocked"`
+	ExpiresAt   pgtype.Timestamptz `json:"expires_at"`
+}
+
+func (q *Queries) PutFetchCache(ctx context.Context, arg PutFetchCacheParams) error {
+	_, err := q.db.Exec(ctx, putFetchCache,
+		arg.RequestHash,
+		arg.Endpoint,
+		arg.Params,
+		arg.Response,
+		arg.Blocked,
+		arg.ExpiresAt,
+	)
+	return err
+}
+
+const updateValidationProgress = `-- name: UpdateValidationProgress :exec
+UPDATE validations
+SET status = $1::text,
+    step  = $2::text,
+    queries = COALESCE($3::jsonb, queries),
+    subreddits = COALESCE($4::jsonb, subreddits),
+    result = COALESCE($5::jsonb, result),
+    summary = COALESCE($6::jsonb, summary),
+    error = COALESCE($7::text, error),
+    updated_at = NOW()
+WHERE id = $8::text
+`
+
+type UpdateValidationProgressParams struct {
+	Status     string      `json:"status"`
+	Step       string      `json:"step"`
+	Queries    []byte      `json:"queries"`
+	Subreddits []byte      `json:"subreddits"`
+	Result     []byte      `json:"result"`
+	Summary    []byte      `json:"summary"`
+	Error      pgtype.Text `json:"error"`
+	ID         string      `json:"id"`
+}
+
+// Worker writes step + JSONB documents as pipeline stages complete.
+// NULL params leave the existing column value untouched (COALESCE).
+func (q *Queries) UpdateValidationProgress(ctx context.Context, arg UpdateValidationProgressParams) error {
+	_, err := q.db.Exec(ctx, updateValidationProgress,
+		arg.Status,
+		arg.Step,
+		arg.Queries,
+		arg.Subreddits,
+		arg.Result,
+		arg.Summary,
+		arg.Error,
+		arg.ID,
+	)
+	return err
 }
 
 const updateValidationStatus = `-- name: UpdateValidationStatus :exec

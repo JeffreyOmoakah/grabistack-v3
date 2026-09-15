@@ -1,0 +1,20 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: grabistack-pg
+    environment:
+      POSTGRES_USER: user
+      POSTGRES_PASSWORD: password
+      POSTGRES_DB: grabistack
+    ports:
+      - "5433:5432"
+    volumes:
+      - grabistack-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U user -d grabistack"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+
+volumes:
+  grabistack-pgdata:
