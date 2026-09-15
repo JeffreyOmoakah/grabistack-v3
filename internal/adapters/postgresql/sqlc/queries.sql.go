@@ -127,6 +127,108 @@ func (q *Queries) CreateValidation(ctx context.Context, arg CreateValidationPara
 	return i, err
 }
 
+const createValidationDailyQuota = `-- name: CreateValidationDailyQuota :one
+INSERT INTO validations (user_id, idea, context, depth)
+SELECT $1, $2, $3, $4
+WHERE (SELECT COUNT(*) FROM validations
+       WHERE user_id = $1 AND created_at >= date_trunc('day', NOW()))
+      < $5::bigint
+RETURNING id, user_id, parent_id, idea, context, status, step, depth, queries, subreddits, result, summary, delta, error, fetch_calls, fetch_cached, created_at, updated_at
+`
+
+type CreateValidationDailyQuotaParams struct {
+	UserID  string      `json:"user_id"`
+	Idea    string      `json:"idea"`
+	Context pgtype.Text `json:"context"`
+	Depth   string      `json:"depth"`
+	Column5 int64       `json:"column_5"`
+}
+
+// Atomic free-tier gate (audit H-2): the quota check is part of the INSERT,
+// so concurrent requests cannot all observe a below-cap count and mint rows.
+// No rows returned = cap reached (store maps pgx.ErrNoRows -> ErrQuotaExhausted).
+func (q *Queries) CreateValidationDailyQuota(ctx context.Context, arg CreateValidationDailyQuotaParams) (Validation, error) {
+	row := q.db.QueryRow(ctx, createValidationDailyQuota,
+		arg.UserID,
+		arg.Idea,
+		arg.Context,
+		arg.Depth,
+		arg.Column5,
+	)
+	var i Validation
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.ParentID,
+		&i.Idea,
+		&i.Context,
+		&i.Status,
+		&i.Step,
+		&i.Depth,
+		&i.Queries,
+		&i.Subreddits,
+		&i.Result,
+		&i.Summary,
+		&i.Delta,
+		&i.Error,
+		&i.FetchCalls,
+		&i.FetchCached,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const createValidationMonthlyQuota = `-- name: CreateValidationMonthlyQuota :one
+INSERT INTO validations (user_id, idea, context, depth)
+SELECT $1, $2, $3, $4
+WHERE (SELECT COUNT(*) FROM validations
+       WHERE user_id = $1 AND created_at >= date_trunc('month', NOW()))
+      < $5::bigint
+RETURNING id, user_id, parent_id, idea, context, status, step, depth, queries, subreddits, result, summary, delta, error, fetch_calls, fetch_cached, created_at, updated_at
+`
+
+type CreateValidationMonthlyQuotaParams struct {
+	UserID  string      `json:"user_id"`
+	Idea    string      `json:"idea"`
+	Context pgtype.Text `json:"context"`
+	Depth   string      `json:"depth"`
+	Column5 int64       `json:"column_5"`
+}
+
+// Atomic monthly gate for paid tiers and re-validations (audit H-2).
+func (q *Queries) CreateValidationMonthlyQuota(ctx context.Context, arg CreateValidationMonthlyQuotaParams) (Validation, error) {
+	row := q.db.QueryRow(ctx, createValidationMonthlyQuota,
+		arg.UserID,
+		arg.Idea,
+		arg.Context,
+		arg.Depth,
+		arg.Column5,
+	)
+	var i Validation
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.ParentID,
+		&i.Idea,
+		&i.Context,
+		&i.Status,
+		&i.Step,
+		&i.Depth,
+		&i.Queries,
+		&i.Subreddits,
+		&i.Result,
+		&i.Summary,
+		&i.Delta,
+		&i.Error,
+		&i.FetchCalls,
+		&i.FetchCached,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const deleteWebhookEvent = `-- name: DeleteWebhookEvent :exec
 DELETE FROM webhook_events WHERE id = $1
 `
@@ -520,6 +622,20 @@ func (q *Queries) ListValidationsByUser(ctx context.Context, arg ListValidations
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockUserQuota = `-- name: LockUserQuota :exec
+SELECT pg_advisory_xact_lock(hashtext($1))
+`
+
+// Per-user advisory transaction lock (audit H-2). Must run in the SAME
+// transaction as the quota-gated INSERT: the lock serializes concurrent
+// creates for one user, and the INSERT's fresh snapshot then observes the
+// prior transaction's row. A plain INSERT..WHERE COUNT < limit is still
+// racy under READ COMMITTED (two txs can both count below the cap).
+func (q *Queries) LockUserQuota(ctx context.Context, hashtext string) error {
+	_, err := q.db.Exec(ctx, lockUserQuota, hashtext)
+	return err
 }
 
 const putFetchCache = `-- name: PutFetchCache :exec

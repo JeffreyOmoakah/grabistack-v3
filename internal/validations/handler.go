@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/JeffreyOmoakah/grabistack-v3/internal/adapters/postgresql/sqlc"
 	"github.com/JeffreyOmoakah/grabistack-v3/internal/auth"
 	"github.com/JeffreyOmoakah/grabistack-v3/internal/billing"
 )
@@ -109,19 +110,6 @@ func (h *Handlers) revalidate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// A re-validation consumes one slot of the tier's monthly quota
-	// (PRD §4.5: it spends a full fetch budget, so it is not free).
-	limits := billing.LimitsFor(user.Subscription)
-	used, err := h.store.CountByUserThisMonth(r.Context(), user.ID)
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "quota check failed")
-		return
-	}
-	if used >= limits.MonthlyValidations {
-		writeErr(w, http.StatusTooManyRequests, "You've hit this month's fair-use limit. It resets on the 1st — see /pricing if you need more.")
-		return
-	}
-
 	// Reused parent artifacts (no new LLM expansion).
 	var parentQueries QueriesResult
 	_ = json.Unmarshal(parent.Queries, &parentQueries)
@@ -130,8 +118,17 @@ func (h *Handlers) revalidate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	child, err := h.store.CreateValidation(r.Context(), user.ID, parent.Idea, parent.Context.String, limits.Depth)
+	// A re-validation consumes one slot of the tier's monthly quota
+	// (PRD §4.5: it spends a full fetch budget, so it is not free). The gate
+	// is atomic with the INSERT (audit H-2) — a burst of concurrent
+	// revalidations cannot exceed the cap.
+	limits := billing.LimitsFor(user.Subscription)
+	child, err := h.store.CreateValidationMonthlyQuota(r.Context(), user.ID, parent.Idea, parent.Context.String, limits.Depth, int64(limits.MonthlyValidations))
 	if err != nil {
+		if errors.Is(err, ErrQuotaExhausted) {
+			writeErr(w, http.StatusTooManyRequests, "You've hit this month's fair-use limit. It resets on the 1st — see /pricing if you need more.")
+			return
+		}
 		writeErr(w, http.StatusInternalServerError, "could not start re-validation")
 		return
 	}
@@ -229,27 +226,6 @@ func (h *Handlers) create(w http.ResponseWriter, r *http.Request) {
 	// team = 400/mo deep. Subscription is owned by the Polar webhook.
 	limits := billing.LimitsFor(user.Subscription)
 	depth := limits.Depth
-	if billing.IsPaid(user.Subscription) {
-		used, err := h.store.CountByUserThisMonth(r.Context(), user.ID)
-		if err != nil {
-			writeErr(w, http.StatusInternalServerError, "quota check failed")
-			return
-		}
-		if used >= limits.MonthlyValidations {
-			writeErr(w, http.StatusTooManyRequests, "You've hit this month's fair-use limit. It resets on the 1st — see /pricing if you need more.")
-			return
-		}
-	} else {
-		used, err := h.store.CountByUserToday(r.Context(), user.ID)
-		if err != nil {
-			writeErr(w, http.StatusInternalServerError, "quota check failed")
-			return
-		}
-		if used >= limits.DailyValidations {
-			writeErr(w, http.StatusTooManyRequests, "You've used today's free validation. Upgrade to Pro for 100/month — see /pricing.")
-			return
-		}
-	}
 
 	// Global spend circuit breaker (PRD v3.1 §7): reject with 503, never
 	// queue; in-flight runs finish.
@@ -266,8 +242,27 @@ func (h *Handlers) create(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	row, err := h.store.CreateValidation(r.Context(), user.ID, req.Idea, req.Context, depth)
+	// Atomic tier gate (audit H-2): the quota check is part of the INSERT,
+	// so concurrent requests cannot all observe a below-cap count and mint
+	// rows. At cap the store returns ErrQuotaExhausted and nothing is written.
+	var (
+		row sqlc.Validation
+		err error
+	)
+	if billing.IsPaid(user.Subscription) {
+		row, err = h.store.CreateValidationMonthlyQuota(r.Context(), user.ID, req.Idea, req.Context, depth, int64(limits.MonthlyValidations))
+	} else {
+		row, err = h.store.CreateValidationDailyQuota(r.Context(), user.ID, req.Idea, req.Context, depth, int64(limits.DailyValidations))
+	}
 	if err != nil {
+		if errors.Is(err, ErrQuotaExhausted) {
+			if billing.IsPaid(user.Subscription) {
+				writeErr(w, http.StatusTooManyRequests, "You've hit this month's fair-use limit. It resets on the 1st — see /pricing if you need more.")
+			} else {
+				writeErr(w, http.StatusTooManyRequests, "You've used today's free validation. Upgrade to Pro for 100/month — see /pricing.")
+			}
+			return
+		}
 		writeErr(w, http.StatusInternalServerError, "could not start validation")
 		return
 	}

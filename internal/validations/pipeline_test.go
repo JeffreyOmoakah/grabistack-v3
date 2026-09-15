@@ -89,6 +89,14 @@ func newFakeStore() *fakeStore {
 func (f *fakeStore) CreateValidation(ctx context.Context, userID, idea, ideaContext, depth string) (sqlc.Validation, error) {
 	return sqlc.Validation{}, nil
 }
+
+func (f *fakeStore) CreateValidationDailyQuota(ctx context.Context, userID, idea, ideaContext, depth string, dailyLimit int64) (sqlc.Validation, error) {
+	return sqlc.Validation{}, nil
+}
+
+func (f *fakeStore) CreateValidationMonthlyQuota(ctx context.Context, userID, idea, ideaContext, depth string, monthlyLimit int64) (sqlc.Validation, error) {
+	return sqlc.Validation{}, nil
+}
 func (f *fakeStore) GetValidation(ctx context.Context, id, userID string) (sqlc.Validation, error) {
 	return sqlc.Validation{}, nil
 }
