@@ -14,6 +14,7 @@ import (
 	"github.com/JeffreyOmoakah/grabistack-v3/internal/adapters/postgresql/sqlc"
 	"github.com/JeffreyOmoakah/grabistack-v3/internal/auth"
 	"github.com/JeffreyOmoakah/grabistack-v3/internal/billing"
+	"github.com/JeffreyOmoakah/grabistack-v3/internal/httpx"
 )
 
 // HandlerConfig carries the operational knobs the handlers need.
@@ -472,11 +473,7 @@ func (h *Handlers) me(w http.ResponseWriter, r *http.Request) {
 // ---- helpers ----
 
 func writeJSON(w http.ResponseWriter, status int, body any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(status)
-	enc := json.NewEncoder(w)
-	_ = enc.Encode(body)
+	httpx.WriteJSON(w, status, body)
 }
 
 // omitEmptyJSON turns Go's default "{}" / "[]" JSONB defaults into omitted
@@ -490,8 +487,5 @@ func omitEmptyJSON(raw []byte) json.RawMessage {
 }
 
 func writeErr(w http.ResponseWriter, status int, msg string) {
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(map[string]string{"error": msg})
+	httpx.WriteJSON(w, status, map[string]string{"error": msg})
 }

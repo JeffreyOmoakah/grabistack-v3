@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/JeffreyOmoakah/grabistack-v3/internal/httpx"
 )
 
 // LinkedUser is the user a polar customer maps to.
@@ -259,19 +261,13 @@ func isDuplicate(err error) bool {
 }
 
 func writeBillingOK(w http.ResponseWriter) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusAccepted)
-	_ = json.NewEncoder(w).Encode(map[string]string{"status": "accepted"})
+	httpx.WriteJSON(w, http.StatusAccepted, map[string]string{"status": "accepted"})
 }
 
 func writeBillingJSON(w http.ResponseWriter, body any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusOK)
-	_ = json.NewEncoder(w).Encode(body)
+	httpx.WriteJSON(w, http.StatusOK, body)
 }
 
 func writeBillingErr(w http.ResponseWriter, status int, msg string) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(map[string]string{"error": msg})
+	httpx.WriteJSON(w, status, map[string]string{"error": msg})
 }

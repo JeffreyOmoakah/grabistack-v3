@@ -29,6 +29,7 @@ import (
 	"github.com/JeffreyOmoakah/grabistack-v3/internal/adapters/postgresql/migrations"
 	"github.com/JeffreyOmoakah/grabistack-v3/internal/auth"
 	"github.com/JeffreyOmoakah/grabistack-v3/internal/billing"
+	"github.com/JeffreyOmoakah/grabistack-v3/internal/httpx"
 	"github.com/JeffreyOmoakah/grabistack-v3/internal/reddit"
 	"github.com/JeffreyOmoakah/grabistack-v3/internal/validations"
 	"github.com/JeffreyOmoakah/grabistack-v3/pkg/llm"
@@ -163,6 +164,9 @@ func run() error {
 
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID, middleware.Recoverer)
+	// Audit M-1: security baseline on every response, including the public
+	// report route (stored, largely-AI-generated JSON served at top level).
+	r.Use(httpx.SecureHeaders)
 	// RealIP honors X-Forwarded-For from any caller; only enable it when the
 	// server is actually behind a trusted proxy (audit L-5).
 	if os.Getenv("TRUST_PROXY") == "1" {

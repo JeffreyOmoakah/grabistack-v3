@@ -6,10 +6,11 @@ package auth
 import (
 	"context"
 	"crypto/subtle"
-	"encoding/json"
 	"log"
 	"net/http"
 	"strings"
+
+	"github.com/JeffreyOmoakah/grabistack-v3/internal/httpx"
 )
 
 type ctxKey string
@@ -92,10 +93,7 @@ func stripIdentityHeaders(h http.Header) {
 func init() { _ = stripIdentityHeaders } // referenced by tests; keep linters quiet
 
 func writeError(w http.ResponseWriter, status int, msg string) {
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(map[string]string{"error": msg})
+	httpx.WriteJSON(w, status, map[string]string{"error": msg})
 }
 
 // SanitizePath is a small helper for handlers to log safe paths.
