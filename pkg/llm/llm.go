@@ -22,6 +22,10 @@ type Config struct {
 	APIKey  string
 	Model   string
 	Timeout time.Duration
+	// ReasoningEffort, when set (e.g. "low"), is sent for reasoning models
+	// (gpt-oss et al.) so extraction tasks don't burn the completion budget
+	// on hidden chain-of-thought. Empty = header omitted.
+	ReasoningEffort string
 }
 
 // ErrUnauthorized maps to a dead or out-of-credit LLM key: fail fast (PRD §8).
@@ -46,7 +50,13 @@ func LoadConfig() (Config, error) {
 	if model == "" {
 		return Config{}, errors.New("LLM_MODEL is required")
 	}
-	return Config{BaseURL: strings.TrimRight(base, "/"), APIKey: key, Model: model, Timeout: 60 * time.Second}, nil
+	return Config{
+		BaseURL:         strings.TrimRight(base, "/"),
+		APIKey:          key,
+		Model:           model,
+		Timeout:         60 * time.Second,
+		ReasoningEffort: os.Getenv("LLM_REASONING_EFFORT"),
+	}, nil
 }
 
 // Usage reports token consumption for one call (PRD v3.1: cost metrics are
@@ -76,11 +86,12 @@ func New(cfg Config) *Client {
 }
 
 type wireRequest struct {
-	Model       string    `json:"model"`
-	Messages    []Message `json:"messages"`
-	Temperature float64   `json:"temperature"`
-	MaxTokens   int       `json:"max_tokens"`
-	JSONMode    bool      `json:"-"`
+	Model           string    `json:"model"`
+	Messages        []Message `json:"messages"`
+	Temperature     float64   `json:"temperature"`
+	MaxTokens       int       `json:"max_tokens"`
+	JSONMode        bool      `json:"-"`
+	ReasoningEffort string    `json:"-"`
 }
 
 type wireResponse struct {
@@ -127,9 +138,10 @@ func (c *Client) CompleteJSON(ctx context.Context, system, user string, maxToken
 			{Role: "system", Content: system},
 			{Role: "user", Content: user},
 		},
-		Temperature: 0.2,
-		MaxTokens:   maxTokens,
-		JSONMode:    true,
+		Temperature:     0.2,
+		MaxTokens:       maxTokens,
+		JSONMode:        true,
+		ReasoningEffort: c.cfg.ReasoningEffort,
 	}
 
 	var lastErr error
@@ -191,6 +203,25 @@ func (c *Client) doOnce(ctx context.Context, req wireRequest) (string, Usage, er
 		"temperature": req.Temperature,
 		"max_tokens":  req.MaxTokens,
 	})
+	if err == nil && req.JSONMode {
+		// JSON mode must actually be sent — without response_format,
+		// reasoning models return prose (or empty content) and JSON
+		// extraction fails downstream.
+		blob, err = json.Marshal(map[string]any{
+			"model":           req.Model,
+			"messages":        req.Messages,
+			"temperature":     req.Temperature,
+			"max_tokens":      req.MaxTokens,
+			"response_format": map[string]string{"type": "json_object"},
+		})
+	}
+	if err == nil && req.ReasoningEffort != "" {
+		var m map[string]any
+		if json.Unmarshal(blob, &m) == nil {
+			m["reasoning_effort"] = req.ReasoningEffort
+			blob, _ = json.Marshal(m)
+		}
+	}
 	if err != nil {
 		return "", Usage{}, err
 	}
