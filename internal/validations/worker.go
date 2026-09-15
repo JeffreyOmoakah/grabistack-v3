@@ -49,7 +49,7 @@ func (w *Worker) Enqueue(job Job) {
 		defer cancel()
 
 		w.sem <- struct{}{}
-		defer func() { <-semDone(w.sem) }()
+		defer func() { <-w.sem }()
 
 		start := time.Now()
 		if err := w.svc.Run(ctx, job.ID, job.Idea, job.Context, job.Depth); err != nil {
@@ -60,9 +60,6 @@ func (w *Worker) Enqueue(job Job) {
 		log.Printf("worker: validation %s completed in %s", job.ID, time.Since(start).Round(time.Second))
 	}()
 }
-
-// semDone satisfies the borrow/return pattern without importing extra state.
-func semDone(s chan struct{}) chan struct{} { return s }
 
 // QueueDepth reports jobs accepted but not yet started.
 func (w *Worker) QueueDepth() int64 { return w.queued.Load() }
