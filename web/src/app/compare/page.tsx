@@ -138,7 +138,9 @@ export default function ComparePage() {
           )}
         </div>
 
-        {completed.length < 2 ? (
+        {!isLoaded ? (
+          <div className="p-10 text-center text-body-sm text-ash">Loading…</div>
+        ) : completed.length < 2 ? (
           <div className="rounded-xl border border-hairline bg-canvas-white p-8 text-center sm:p-10">
             <h2 className="text-subheading">Need two completed validations</h2>
             <p className="text-body-sm mx-auto mt-2 max-w-[420px] text-ash">
