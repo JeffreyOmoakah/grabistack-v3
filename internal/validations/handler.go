@@ -21,15 +21,20 @@ type HandlerConfig struct {
 
 // Handlers mount on the chi mux under /v1. All responses match
 // web/src/lib/types.ts field-for-field (design doc §4).
+// Enqueuer schedules a pipeline run (satisfied by *Worker; fakes in tests).
+type Enqueuer interface {
+	Enqueue(job Job)
+}
+
 type Handlers struct {
 	store   Store
-	worker  *Worker
+	worker  Enqueuer
 	cfg     HandlerConfig
 	nowFunc func() time.Time
 }
 
 // NewHandlers wires the API surface.
-func NewHandlers(store Store, worker *Worker, cfg HandlerConfig) *Handlers {
+func NewHandlers(store Store, worker Enqueuer, cfg HandlerConfig) *Handlers {
 	return &Handlers{store: store, worker: worker, cfg: cfg, nowFunc: time.Now}
 }
 

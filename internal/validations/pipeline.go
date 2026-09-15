@@ -15,6 +15,12 @@ import (
 // ErrBudgetGone wraps reddit.ErrBudgetExhausted for the report doc.
 var ErrBudgetGone = reddit.ErrBudgetExhausted
 
+// LLM is the pipeline's view of the language model (satisfied by
+// *llm.Client; fakes in tests).
+type LLM interface {
+	CompleteJSON(ctx context.Context, system, user string, maxTokens int) (json.RawMessage, llm.Usage, error)
+}
+
 // Service runs the evidence pipeline for one validation. It holds the
 // inner Source, the shared cache, and usage recording; the per-run Budget
 // is built fresh per job from the run's tier (shallow 8 / deep 20 calls).
@@ -23,12 +29,12 @@ type Service struct {
 	inner     reddit.Source
 	cache     reddit.CacheStore
 	usage     reddit.UsageRecorder
-	llm       *llm.Client
+	llm       LLM
 	MaxScored int // heuristic prefilter cap (PRD v3.1 §5 step 4; default 400)
 }
 
 // NewService wires the pipeline. cache and usage may be nil (e2e without a DB).
-func NewService(store Store, inner reddit.Source, cache reddit.CacheStore, usage reddit.UsageRecorder, client *llm.Client) *Service {
+func NewService(store Store, inner reddit.Source, cache reddit.CacheStore, usage reddit.UsageRecorder, client LLM) *Service {
 	return &Service{store: store, inner: inner, cache: cache, usage: usage, llm: client, MaxScored: 400}
 }
 
