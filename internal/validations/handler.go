@@ -1,6 +1,7 @@
 package validations
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"log"
@@ -24,8 +25,9 @@ type HandlerConfig struct {
 // Handlers mount on the chi mux under /v1. All responses match
 // web/src/lib/types.ts field-for-field (design doc §4).
 // Enqueuer schedules a pipeline run (satisfied by *Worker; fakes in tests).
+// Returns an error for backpressure (audit H-3): a full queue maps to 429.
 type Enqueuer interface {
-	Enqueue(job Job)
+	Enqueue(job Job) error
 }
 
 type Handlers struct {
@@ -151,18 +153,15 @@ func (h *Handlers) revalidate(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	h.worker.Enqueue(Job{
-		ID:    child.ID,
-		Idea:  parent.Idea,
-		Depth: limits.Depth,
-		Revalidation: &RevalidationOpts{
-			ParentID:      parent.ID,
-			ParentRunAt:   parent.CreatedAt.Time,
-			Since:         sinceWindow(parent.CreatedAt.Time, h.nowFunc()),
-			ParentQueries: parentQueries.Queries,
-			ParentSubs:    parentSubreddits(parent.Subreddits),
-		},
-	})
+	if h.enqueueOrFail(r.Context(), w, Job{ID: child.ID, Idea: parent.Idea, Depth: limits.Depth, Revalidation: &RevalidationOpts{
+		ParentID:      parent.ID,
+		ParentRunAt:   parent.CreatedAt.Time,
+		Since:         sinceWindow(parent.CreatedAt.Time, h.nowFunc()),
+		ParentQueries: parentQueries.Queries,
+		ParentSubs:    parentSubreddits(parent.Subreddits),
+	}}) {
+		return
+	}
 
 	writeJSON(w, http.StatusAccepted, createResponse{
 		ID:         child.ID,
@@ -171,6 +170,25 @@ func (h *Handlers) revalidate(w http.ResponseWriter, r *http.Request) {
 		EtaSeconds: 40,
 		Depth:      limits.Depth,
 	})
+}
+
+// enqueueOrFail schedules a run; on backpressure (ErrQueueFull, audit H-3)
+// it marks the row failed so it never sits in processing forever, answers
+// 429, and returns true (handled). Other errors answer 500 and return true.
+func (h *Handlers) enqueueOrFail(ctx context.Context, w http.ResponseWriter, job Job) bool {
+	err := h.worker.Enqueue(job)
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, ErrQueueFull) {
+		msg := "The queue is full right now — try again in a moment."
+		_ = h.store.UpdateProgress(ctx, job.ID, StatusFailed, StepComplete, nil, nil, nil, nil, &msg)
+		writeErr(w, http.StatusTooManyRequests, msg)
+		return true
+	}
+	log.Printf("handler: enqueue failed for %s: %v", job.ID, err)
+	writeErr(w, http.StatusInternalServerError, "could not queue validation")
+	return true
 }
 
 // parentSubreddits decodes the stored subreddit list.
@@ -267,7 +285,9 @@ func (h *Handlers) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	h.worker.Enqueue(Job{ID: row.ID, Idea: req.Idea, Context: req.Context, Depth: depth})
+	if h.enqueueOrFail(r.Context(), w, Job{ID: row.ID, Idea: req.Idea, Context: req.Context, Depth: depth}) {
+		return
+	}
 
 	writeJSON(w, http.StatusAccepted, createResponse{
 		ID:         row.ID,

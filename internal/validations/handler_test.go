@@ -25,9 +25,20 @@ func pgText(s string) pgtype.Text { return pgtype.Text{String: s, Valid: true} }
 
 // ---- fakes ----
 
-type fakeEnqueuer struct{ jobs []Job }
+type fakeEnqueuer struct {
+	jobs     []Job
+	failNext error // when set, the next Enqueue returns this error
+}
 
-func (f *fakeEnqueuer) Enqueue(job Job) { f.jobs = append(f.jobs, job) }
+func (f *fakeEnqueuer) Enqueue(job Job) error {
+	if f.failNext != nil {
+		err := f.failNext
+		f.failNext = nil
+		return err
+	}
+	f.jobs = append(f.jobs, job)
+	return nil
+}
 
 // handlerStore returns scripted rows keyed by validation id; ownership is
 // enforced exactly like the real store: foreign user -> ErrNotFound.
