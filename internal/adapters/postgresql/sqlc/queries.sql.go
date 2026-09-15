@@ -24,6 +24,18 @@ func (q *Queries) CountMonthlyBilledCalls(ctx context.Context) (int64, error) {
 	return count, err
 }
 
+const countValidationsByUser = `-- name: CountValidationsByUser :one
+SELECT COUNT(*) FROM validations WHERE user_id = $1
+`
+
+// Dashboard pagination total.
+func (q *Queries) CountValidationsByUser(ctx context.Context, userID string) (int64, error) {
+	row := q.db.QueryRow(ctx, countValidationsByUser, userID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countValidationsByUserToday = `-- name: CountValidationsByUserToday :one
 SELECT COUNT(*) FROM validations
 WHERE user_id = $1 AND created_at >= date_trunc('day', NOW())

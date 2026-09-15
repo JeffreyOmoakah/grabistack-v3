@@ -39,6 +39,10 @@ LIMIT $2 OFFSET $3;
 SELECT COUNT(*) FROM validations
 WHERE user_id = $1 AND created_at >= date_trunc('day', NOW());
 
+-- name: CountValidationsByUser :one
+-- Dashboard pagination total.
+SELECT COUNT(*) FROM validations WHERE user_id = $1;
+
 -- name: UpdateValidationStatus :exec
 UPDATE validations
 SET status = $2, step = $3, updated_at = NOW()

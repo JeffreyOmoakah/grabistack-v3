@@ -1,0 +1,340 @@
+package validations
+
+import (
+	"encoding/json"
+	"errors"
+	"log"
+	"net/http"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/JeffreyOmoakah/grabistack-v3/internal/auth"
+)
+
+// HandlerConfig carries the operational knobs the handlers need.
+type HandlerConfig struct {
+	FreeDailyLimit     int   // 1 (PRD v3.1 §4.3)
+	MonthlyCallCeiling int64 // FETCHLAYER_MONTHLY_CALL_CEILING; 0 disables the breaker
+}
+
+// Handlers mount on the chi mux under /v1. All responses match
+// web/src/lib/types.ts field-for-field (design doc §4).
+type Handlers struct {
+	store   Store
+	worker  *Worker
+	cfg     HandlerConfig
+	nowFunc func() time.Time
+}
+
+// NewHandlers wires the API surface.
+func NewHandlers(store Store, worker *Worker, cfg HandlerConfig) *Handlers {
+	return &Handlers{store: store, worker: worker, cfg: cfg, nowFunc: time.Now}
+}
+
+// Router is the subset of chi.Router the handlers need (fakes in tests).
+type Router interface {
+	Post(pattern string, handlerFn http.HandlerFunc)
+	Get(pattern string, handlerFn http.HandlerFunc)
+}
+
+// Register mounts the routes. The mux has the auth middleware applied to
+// /v1 except /validations/{id}/report, which is public (PRD §4.2).
+func (h *Handlers) Register(r Router) {
+	r.Post("/validations", h.create)
+	r.Get("/validations/{id}", h.status)
+	r.Get("/validations/{id}/report", h.publicReport)
+	r.Get("/dashboard/validations", h.dashboard)
+	r.Get("/me", h.me)
+}
+
+// ---- POST /v1/validations ----
+
+type createRequest struct {
+	Idea    string `json:"idea"`
+	Context string `json:"context"`
+}
+
+// createResponse matches web/src/lib/types.ts CreateResponse exactly:
+// { id, status, report_url, eta_seconds, depth }.
+type createResponse struct {
+	ID         string `json:"id"`
+	Status     string `json:"status"`
+	ReportURL  string `json:"report_url"`
+	EtaSeconds int    `json:"eta_seconds"`
+	Depth      string `json:"depth"`
+}
+
+var ideaRe = regexp.MustCompile(`^[\s\S]{3,280}$`)
+
+func (h *Handlers) create(w http.ResponseWriter, r *http.Request) {
+	user := auth.FromContext(r.Context())
+	if user == nil {
+		writeErr(w, http.StatusUnauthorized, "unauthenticated")
+		return
+	}
+
+	var req createRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8<<10)).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid JSON body")
+		return
+	}
+	req.Idea = strings.TrimSpace(req.Idea)
+	req.Context = strings.TrimSpace(req.Context)
+	if !ideaRe.MatchString(req.Idea) {
+		writeErr(w, http.StatusBadRequest, "idea must be 3-280 characters")
+		return
+	}
+	if len(req.Context) > 2000 {
+		writeErr(w, http.StatusBadRequest, "context must be at most 2000 characters")
+		return
+	}
+
+	// Tier gating (PRD v3.1 §7): free = 1/day shallow. User record carries
+	// subscription; team/pro are Phase 5 billing, so every user is free-tier
+	// until Polar lands.
+	subscription := "free"
+	depth := "deep"
+	if subscription == "free" {
+		depth = "shallow"
+		used, err := h.store.CountByUserToday(r.Context(), user.ID)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, "quota check failed")
+			return
+		}
+		if used >= int64(h.cfg.FreeDailyLimit) {
+			writeErr(w, http.StatusTooManyRequests, "You've used today's free validation. Upgrade to Pro for 100/month — see /pricing.")
+			return
+		}
+	}
+
+	// Global spend circuit breaker (PRD v3.1 §7): reject with 503, never
+	// queue; in-flight runs finish.
+	if h.cfg.MonthlyCallCeiling > 0 {
+		billed, err := h.store.CountMonthlyBilledCalls(r.Context())
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, "spend check failed")
+			return
+		}
+		if billed >= h.cfg.MonthlyCallCeiling {
+			log.Printf("handler: CIRCUIT BREAKER tripped (%d >= %d billed calls this month)", billed, h.cfg.MonthlyCallCeiling)
+			writeErr(w, http.StatusServiceUnavailable, "Service is at capacity right now. We're on it — try again soon.")
+			return
+		}
+	}
+
+	row, err := h.store.CreateValidation(r.Context(), user.ID, req.Idea, req.Context, depth)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "could not start validation")
+		return
+	}
+
+	h.worker.Enqueue(Job{ID: row.ID, Idea: req.Idea, Context: req.Context, Depth: depth})
+
+	writeJSON(w, http.StatusAccepted, createResponse{
+		ID:         row.ID,
+		Status:     StatusProcessing,
+		ReportURL:  "/reports/" + row.ID,
+		EtaSeconds: 40, // PRD §5: ~40s ETA
+		Depth:      depth,
+	})
+}
+
+// ---- GET /v1/validations/{id} ----
+
+// statusResponse matches web/src/lib/types.ts ValidationStatusResponse:
+// { id, status, step?, error?, result?, summary?, created_at }.
+type statusResponse struct {
+	ID        string          `json:"id"`
+	Status    string          `json:"status"`
+	Step      string          `json:"step,omitempty"`
+	Error     string          `json:"error,omitempty"`
+	Result    json.RawMessage `json:"result,omitempty"`
+	Summary   json.RawMessage `json:"summary,omitempty"`
+	CreatedAt string          `json:"created_at"`
+}
+
+func (h *Handlers) status(w http.ResponseWriter, r *http.Request) {
+	user := auth.FromContext(r.Context())
+	if user == nil {
+		writeErr(w, http.StatusUnauthorized, "unauthenticated")
+		return
+	}
+	id := r.PathValue("id")
+
+	row, err := h.store.GetValidation(r.Context(), id, user.ID) // ownership: foreign ID -> ErrNotFound (INV-4)
+	if err != nil {
+		if errors.Is(err, ErrNotFound) {
+			writeErr(w, http.StatusNotFound, "validation not found")
+			return
+		}
+		writeErr(w, http.StatusInternalServerError, "lookup failed")
+		return
+	}
+
+	writeJSON(w, http.StatusOK, statusResponse{
+		ID:        row.ID,
+		Status:    row.Status,
+		Step:      row.Step.String,
+		Error:     row.Error.String,
+		Result:    omitEmptyJSON(row.Result),
+		Summary:   omitEmptyJSON(row.Summary),
+		CreatedAt: row.CreatedAt.Time.UTC().Format(time.RFC3339),
+	})
+}
+
+// ---- GET /v1/validations/{id}/report (public) ----
+
+// publicReport returns the Summary document (PublicReport shape) for a
+// completed validation, with no auth, per PRD §4.2/§6.
+func (h *Handlers) publicReport(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+
+	row, err := h.store.GetPublicValidation(r.Context(), id)
+	if err != nil {
+		if errors.Is(err, ErrNotFound) {
+			writeErr(w, http.StatusNotFound, "report not found")
+			return
+		}
+		writeErr(w, http.StatusInternalServerError, "lookup failed")
+		return
+	}
+	if row.Status != StatusCompleted || len(row.Summary) == 0 || string(row.Summary) == "{}" {
+		writeErr(w, http.StatusNotFound, "report not ready")
+		return
+	}
+
+	// The stored Summary already carries validation_id/idea/clusters/etc.
+	writeJSON(w, http.StatusOK, json.RawMessage(row.Summary))
+}
+
+// ---- GET /v1/dashboard/validations ----
+
+type validationListItem struct {
+	ID           string `json:"id"`
+	Idea         string `json:"idea"`
+	Status       string `json:"status"`
+	DemandSignal string `json:"demand_signal,omitempty"`
+	ReportURL    string `json:"report_url"`
+	CreatedAt    string `json:"created_at"`
+}
+
+// listResponse matches web/src/lib/types.ts ListResponse:
+// { validations, total, page, per_page, total_pages }.
+type listResponse struct {
+	Validations []validationListItem `json:"validations"`
+	Total       int64                `json:"total"`
+	Page        int                  `json:"page"`
+	PerPage     int                  `json:"per_page"`
+	TotalPages  int                  `json:"total_pages"`
+}
+
+func (h *Handlers) dashboard(w http.ResponseWriter, r *http.Request) {
+	user := auth.FromContext(r.Context())
+	if user == nil {
+		writeErr(w, http.StatusUnauthorized, "unauthenticated")
+		return
+	}
+
+	page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+	if page < 1 {
+		page = 1
+	}
+	const perPage = 20
+
+	rows, err := h.store.ListByUser(r.Context(), user.ID, perPage+1, int32((page-1)*perPage))
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "list failed")
+		return
+	}
+	hasMore := len(rows) > perPage
+	if hasMore {
+		rows = rows[:perPage]
+	}
+
+	items := make([]validationListItem, 0, len(rows))
+	for _, row := range rows {
+		// demand_signal comes from the summary doc when present.
+		ds := ""
+		if len(row.Summary) > 0 {
+			var s Summary
+			if json.Unmarshal(row.Summary, &s) == nil {
+				ds = s.DemandSignal
+			}
+		}
+		items = append(items, validationListItem{
+			ID:           row.ID,
+			Idea:         row.Idea,
+			Status:       row.Status,
+			DemandSignal: ds,
+			ReportURL:    "/reports/" + row.ID,
+			CreatedAt:    row.CreatedAt.Time.UTC().Format(time.RFC3339),
+		})
+	}
+
+	// Total needs a count; one extra row detected pagination bounds. The
+	// frontend only uses total for the header line and total_pages for the
+	// pager, so derive both from what we fetched (hasMore => at least one
+	// more page) without a second count query at v1 volumes.
+	total := int64((page-1)*perPage + len(rows))
+	if hasMore {
+		total++ // at least one more
+	}
+	totalPages := 1
+	if total > 0 {
+		totalPages = int((total + perPage - 1) / perPage)
+	}
+
+	writeJSON(w, http.StatusOK, listResponse{
+		Validations: items,
+		Total:       total,
+		Page:        page,
+		PerPage:     perPage,
+		TotalPages:  totalPages,
+	})
+}
+
+// ---- GET /v1/me ----
+
+// meResponse matches web/src/lib/types.ts Me: { id, email }.
+type meResponse struct {
+	ID    string `json:"id"`
+	Email string `json:"email"`
+}
+
+func (h *Handlers) me(w http.ResponseWriter, r *http.Request) {
+	user := auth.FromContext(r.Context())
+	if user == nil {
+		writeErr(w, http.StatusUnauthorized, "unauthenticated")
+		return
+	}
+	writeJSON(w, http.StatusOK, meResponse{ID: user.ID, Email: user.Email})
+}
+
+// ---- helpers ----
+
+func writeJSON(w http.ResponseWriter, status int, body any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	enc := json.NewEncoder(w)
+	_ = enc.Encode(body)
+}
+
+// omitEmptyJSON turns Go's default "{}" / "[]" JSONB defaults into omitted
+// fields so the frontend only sees documents that exist.
+func omitEmptyJSON(raw []byte) json.RawMessage {
+	s := strings.TrimSpace(string(raw))
+	if s == "" || s == "{}" || s == "[]" || s == "null" {
+		return nil
+	}
+	return json.RawMessage(raw)
+}
+
+func writeErr(w http.ResponseWriter, status int, msg string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]string{"error": msg})
+}
