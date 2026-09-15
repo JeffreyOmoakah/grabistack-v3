@@ -38,6 +38,8 @@ type Store interface {
 	CountByUserThisMonth(ctx context.Context, userID string) (int64, error)
 	GetValidationWithUser(ctx context.Context, id string) (sqlc.GetValidationWithUserRow, error)
 	ListCompletedByIDs(ctx context.Context, ids []string) ([]sqlc.Validation, error)
+	UpdateValidationDelta(ctx context.Context, id string, delta json.RawMessage) error
+	SetParent(ctx context.Context, childID, parentID string) error
 	InsertComparison(ctx context.Context, userID, aID, bID string) (sqlc.Comparison, error)
 }
 
@@ -257,4 +259,14 @@ func (s *Store_) FindUserByEmail(ctx context.Context, email string) (billing.Lin
 // retried by Polar's redelivery.
 func (s *Store_) DeleteWebhookEvent(ctx context.Context, id string) error {
 	return s.q.DeleteWebhookEvent(ctx, id)
+}
+
+// UpdateValidationDelta persists the Phase 5 delta document.
+func (s *Store_) UpdateValidationDelta(ctx context.Context, id string, delta json.RawMessage) error {
+	return s.q.UpdateValidationDelta(ctx, sqlc.UpdateValidationDeltaParams{ID: id, Delta: delta})
+}
+
+// SetParent links a re-validation child to its parent (PRD §4.5).
+func (s *Store_) SetParent(ctx context.Context, childID, parentID string) error {
+	return s.q.SetParent(ctx, sqlc.SetParentParams{ID: childID, ParentID: pgtype.Text{String: parentID, Valid: true}})
 }

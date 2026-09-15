@@ -553,6 +553,20 @@ func (q *Queries) PutFetchCache(ctx context.Context, arg PutFetchCacheParams) er
 	return err
 }
 
+const setParent = `-- name: SetParent :exec
+UPDATE validations SET parent_id = $2, updated_at = NOW() WHERE id = $1
+`
+
+type SetParentParams struct {
+	ID       string      `json:"id"`
+	ParentID pgtype.Text `json:"parent_id"`
+}
+
+func (q *Queries) SetParent(ctx context.Context, arg SetParentParams) error {
+	_, err := q.db.Exec(ctx, setParent, arg.ID, arg.ParentID)
+	return err
+}
+
 const setUserSubscription = `-- name: SetUserSubscription :exec
 UPDATE users
 SET subscription = $2,
@@ -569,6 +583,20 @@ type SetUserSubscriptionParams struct {
 
 func (q *Queries) SetUserSubscription(ctx context.Context, arg SetUserSubscriptionParams) error {
 	_, err := q.db.Exec(ctx, setUserSubscription, arg.ID, arg.Subscription, arg.Column3)
+	return err
+}
+
+const updateValidationDelta = `-- name: UpdateValidationDelta :exec
+UPDATE validations SET delta = $2, updated_at = NOW() WHERE id = $1
+`
+
+type UpdateValidationDeltaParams struct {
+	ID    string `json:"id"`
+	Delta []byte `json:"delta"`
+}
+
+func (q *Queries) UpdateValidationDelta(ctx context.Context, arg UpdateValidationDeltaParams) error {
+	_, err := q.db.Exec(ctx, updateValidationDelta, arg.ID, arg.Delta)
 	return err
 }
 

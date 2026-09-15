@@ -28,12 +28,14 @@ func NewWorker(svc *Service, baseCtx context.Context, concurrency int) *Worker {
 	return &Worker{svc: svc, base: baseCtx, sem: make(chan struct{}, concurrency)}
 }
 
-// Job is one queued validation run.
+// Job is one queued validation run. Revalidation, when set, routes the
+// job to the re-validation path (parent queries, windowed fetch, delta).
 type Job struct {
-	ID      string
-	Idea    string
-	Context string
-	Depth   string
+	ID           string
+	Idea         string
+	Context      string
+	Depth        string
+	Revalidation *RevalidationOpts
 }
 
 // Enqueue schedules a run. It never blocks on the job itself; the pool
@@ -52,7 +54,13 @@ func (w *Worker) Enqueue(job Job) {
 		defer func() { <-w.sem }()
 
 		start := time.Now()
-		if err := w.svc.Run(ctx, job.ID, job.Idea, job.Context, job.Depth); err != nil {
+		var err error
+		if job.Revalidation != nil {
+			err = w.svc.revalidate(ctx, job.ID, job, *job.Revalidation)
+		} else {
+			err = w.svc.Run(ctx, job.ID, job.Idea, job.Context, job.Depth)
+		}
+		if err != nil {
 			// Run already persisted the failure state (INV-7); log for ops.
 			log.Printf("worker: validation %s failed after %s: %v", job.ID, time.Since(start).Round(time.Second), err)
 			return

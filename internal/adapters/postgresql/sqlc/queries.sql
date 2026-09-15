@@ -137,3 +137,9 @@ SELECT * FROM users WHERE email = $1;
 
 -- name: DeleteWebhookEvent :exec
 DELETE FROM webhook_events WHERE id = $1;
+
+-- name: UpdateValidationDelta :exec
+UPDATE validations SET delta = $2, updated_at = NOW() WHERE id = $1;
+
+-- name: SetParent :exec
+UPDATE validations SET parent_id = $2, updated_at = NOW() WHERE id = $1;

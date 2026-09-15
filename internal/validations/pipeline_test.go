@@ -126,6 +126,14 @@ func (f *fakeStore) ListCompletedByIDs(ctx context.Context, ids []string) ([]sql
 func (f *fakeStore) InsertComparison(ctx context.Context, userID, aID, bID string) (sqlc.Comparison, error) {
 	return sqlc.Comparison{}, nil
 }
+
+func (f *fakeStore) UpdateValidationDelta(ctx context.Context, id string, delta json.RawMessage) error {
+	return nil
+}
+
+func (f *fakeStore) SetParent(ctx context.Context, childID, parentID string) error {
+	return nil
+}
 func (f *fakeStore) CountMonthlyBilledCalls(ctx context.Context) (int64, error) { return 0, nil }
 func (f *fakeStore) UpsertUser(ctx context.Context, clerkID, email string) (sqlc.User, error) {
 	return sqlc.User{}, nil
