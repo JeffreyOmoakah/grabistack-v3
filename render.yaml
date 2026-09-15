@@ -1,0 +1,34 @@
+services:
+  - type: web
+    name: your-service-name
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    plan: starter
+    region: oregon
+    healthCheckPath: /healthz
+    autoDeploy: true
+    envVars:
+      # sync: false = set manually in the Render dashboard, never committed.
+      - key: DATABASE_URL
+        sync: false
+      - key: API_SHARED_SECRET
+        sync: false
+      - key: POLAR_WEBHOOK_SECRET
+        sync: false
+      - key: POLAR_CHECKOUT_BASE_URL
+        sync: false
+      - key: POLAR_PRODUCT_ID_PRO
+        sync: false
+      - key: POLAR_PRODUCT_ID_TEAM
+        sync: false
+      - key: PORT
+        value: "8080"
+      - key: RATE_LIMIT_RPM
+        value: "30"
+      - key: PIPELINE_MAX_SCORED
+        sync: false
+      - key: FETCHLAYER_MONTHLY_CALL_CEILING
+        sync: false
+      - key: TRUST_PROXY
+        value: "1" # Render sits in front as a proxy; needed for correct client IPs
