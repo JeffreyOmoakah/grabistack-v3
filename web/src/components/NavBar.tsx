@@ -2,10 +2,23 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useState } from "react";
 import { SignedIn, SignedOut, UserButton } from "@clerk/nextjs";
 import { isDemoMode } from "@/lib/demo-mode";
 import { ButtonLink } from "./ui";
 import { Logo } from "./logo";
+
+function HamburgerIcon({ open }: { open: boolean }) {
+  return (
+    <svg width="22" height="22" viewBox="0 0 22 22" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden>
+      {open ? (
+        <path d="M5 5l12 12M17 5L5 17" />
+      ) : (
+        <path d="M3.5 6.5h15M3.5 11h15M3.5 15.5h15" />
+      )}
+    </svg>
+  );
+}
 
 function AuthControls() {
   if (isDemoMode()) {
@@ -82,8 +95,65 @@ export function NavBar() {
 
         <div className="flex items-center gap-2">
           <AuthControls />
+          <MobileMenu />
         </div>
       </div>
     </header>
+  );
+}
+
+// Mobile navigation: the inline nav links are hidden below md, so they
+// need their own surface. Renders as a hamburger + dropdown panel.
+function MobileMenu() {
+  const [open, setOpen] = useState(false);
+
+  return (
+    <div className="md:hidden">
+      <button
+        type="button"
+        aria-label={open ? "Close menu" : "Open menu"}
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        className="inline-flex h-10 w-10 items-center justify-center rounded-lg text-ink transition-colors hover:bg-cream-wash"
+      >
+        <HamburgerIcon open={open} />
+      </button>
+      {open && (
+        <nav className="absolute left-0 right-0 top-[62px] z-50 border-b border-hairline bg-canvas-white shadow-raised">
+          <div className="mx-auto flex max-w-[1200px] flex-col gap-1 px-5 py-4">
+            <Link
+              href="/#how-it-works"
+              onClick={() => setOpen(false)}
+              className="rounded-lg px-3 py-3 text-body text-ink/80 hover:bg-cream-wash"
+            >
+              How it works
+            </Link>
+            <Link
+              href="/pricing"
+              onClick={() => setOpen(false)}
+              className="rounded-lg px-3 py-3 text-body text-ink/80 hover:bg-cream-wash"
+            >
+              Pricing
+            </Link>
+            <Link
+              href="/compare"
+              onClick={() => setOpen(false)}
+              className="rounded-lg px-3 py-3 text-body text-ink/80 hover:bg-cream-wash"
+            >
+              Compare
+            </Link>
+            <SignedOut>
+              <Link
+                href="/sign-in"
+                onClick={() => setOpen(false)}
+                className="rounded-lg px-3 py-3 text-body text-ink/80 hover:bg-cream-wash"
+              >
+                Sign in
+              </Link>
+            </SignedOut>
+          </div>
+        </nav>
+      )}
+    </div>
   );
 }
