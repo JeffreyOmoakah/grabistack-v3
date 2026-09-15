@@ -154,6 +154,12 @@ func (h *Handlers) setSubscription(ctx context.Context, custID, email, tier stri
 		}
 	}
 	if email != "" {
+		// Email fallback (audit M-3): this path is safe only because (a)
+		// emails here come from the Polar customer record — the address the
+		// buyer actually paid with — and (b) users.email is UNIQUE since
+		// migration 004, so exactly one row can ever match. The proxy only
+		// injects Clerk-session emails (currentUser()), so rows are
+		// Clerk-verified identities.
 		if row, err := h.store.FindUserByEmail(ctx, email); err == nil {
 			var cid *string
 			if custID != "" {
