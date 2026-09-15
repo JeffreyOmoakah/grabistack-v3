@@ -98,6 +98,34 @@ func (f *fakeStore) ListByUser(ctx context.Context, userID string, limit, offset
 func (f *fakeStore) CountByUserToday(ctx context.Context, userID string) (int64, error) {
 	return 0, nil
 }
+
+func (f *fakeStore) CountByUserThisMonth(ctx context.Context, userID string) (int64, error) {
+	return 0, nil
+}
+
+func (f *fakeStore) GetUserByID(ctx context.Context, id string) (sqlc.User, error) {
+	return sqlc.User{}, nil
+}
+
+func (f *fakeStore) SetUserSubscription(ctx context.Context, userID, subscription string, polarCustomerID *string) error {
+	return nil
+}
+
+func (f *fakeStore) RecordWebhookEvent(ctx context.Context, id, provider string) error {
+	return nil
+}
+
+func (f *fakeStore) GetValidationWithUser(ctx context.Context, id string) (sqlc.GetValidationWithUserRow, error) {
+	return sqlc.GetValidationWithUserRow{}, nil
+}
+
+func (f *fakeStore) ListCompletedByIDs(ctx context.Context, ids []string) ([]sqlc.Validation, error) {
+	return nil, nil
+}
+
+func (f *fakeStore) InsertComparison(ctx context.Context, userID, aID, bID string) (sqlc.Comparison, error) {
+	return sqlc.Comparison{}, nil
+}
 func (f *fakeStore) CountMonthlyBilledCalls(ctx context.Context) (int64, error) { return 0, nil }
 func (f *fakeStore) UpsertUser(ctx context.Context, clerkID, email string) (sqlc.User, error) {
 	return sqlc.User{}, nil

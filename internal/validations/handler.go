@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/JeffreyOmoakah/grabistack-v3/internal/auth"
+	"github.com/JeffreyOmoakah/grabistack-v3/internal/billing"
 )
 
 // HandlerConfig carries the operational knobs the handlers need.
@@ -101,19 +102,27 @@ func (h *Handlers) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Tier gating (PRD v3.1 §7): free = 1/day shallow. User record carries
-	// subscription; team/pro are Phase 5 billing, so every user is free-tier
-	// until Polar lands.
-	subscription := "free"
-	depth := "deep"
-	if subscription == "free" {
-		depth = "shallow"
+	// Tier gating (PRD v3.1 §4.3): free = 1/day shallow; pro = 100/mo deep;
+	// team = 400/mo deep. Subscription is owned by the Polar webhook.
+	limits := billing.LimitsFor(user.Subscription)
+	depth := limits.Depth
+	if billing.IsPaid(user.Subscription) {
+		used, err := h.store.CountByUserThisMonth(r.Context(), user.ID)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, "quota check failed")
+			return
+		}
+		if used >= limits.MonthlyValidations {
+			writeErr(w, http.StatusTooManyRequests, "You've hit this month's fair-use limit. It resets on the 1st — see /pricing if you need more.")
+			return
+		}
+	} else {
 		used, err := h.store.CountByUserToday(r.Context(), user.ID)
 		if err != nil {
 			writeErr(w, http.StatusInternalServerError, "quota check failed")
 			return
 		}
-		if used >= int64(h.cfg.FreeDailyLimit) {
+		if used >= limits.DailyValidations {
 			writeErr(w, http.StatusTooManyRequests, "You've used today's free validation. Upgrade to Pro for 100/month — see /pricing.")
 			return
 		}

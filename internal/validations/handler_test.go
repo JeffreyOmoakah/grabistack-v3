@@ -34,6 +34,7 @@ type handlerStore struct {
 	fakeStore
 	rows          map[string]sqlc.Validation
 	todayCount    int64
+	monthCount    int64
 	monthlyBilled int64
 }
 
@@ -59,6 +60,10 @@ func (f *handlerStore) GetPublicValidation(ctx context.Context, id string) (sqlc
 
 func (f *handlerStore) CountByUserToday(ctx context.Context, userID string) (int64, error) {
 	return f.todayCount, nil
+}
+
+func (f *handlerStore) CountByUserThisMonth(ctx context.Context, userID string) (int64, error) {
+	return f.monthCount, nil
 }
 
 func (f *handlerStore) CountMonthlyBilledCalls(ctx context.Context) (int64, error) {
