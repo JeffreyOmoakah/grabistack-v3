@@ -37,6 +37,10 @@ export default async function ReportPage({ params }: Params) {
   }
 
   const spendable = report.spending_evidence.length > 0;
+  // The seeded showcase report has no backing user session; its secondary
+  // CTA points at the public compare experience instead of a private
+  // validation-status page that would redirect to sign-in.
+  const seeded = id.startsWith("val_demo");
 
   return (
     <main>
@@ -67,9 +71,15 @@ export default async function ReportPage({ params }: Params) {
 
           <div className="flex flex-wrap gap-3">
             <ButtonLink href="/new">Validate your own idea</ButtonLink>
-            <ButtonLink href={`/validations/${report.validation_id}`} variant="neutral">
-              Validation status
-            </ButtonLink>
+            {seeded ? (
+              <ButtonLink href="/compare" variant="neutral">
+                See it compared
+              </ButtonLink>
+            ) : (
+              <ButtonLink href={`/validations/${report.validation_id}`} variant="neutral">
+                Validation status
+              </ButtonLink>
+            )}
           </div>
         </Container>
       </div>
