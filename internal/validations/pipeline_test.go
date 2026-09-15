@@ -70,17 +70,20 @@ func (s *scriptedLLM) CompleteJSON(ctx context.Context, system, user string, max
 }
 
 type fakeStore struct {
-	mu       sync.Mutex
-	steps    []string
-	statuses map[string]string
-	progress map[string]string
-	result   json.RawMessage
-	summary  json.RawMessage
-	failed   string
+	mu        sync.Mutex
+	steps     []string
+	statuses  map[string]string
+	progress  map[string]string
+	result    json.RawMessage
+	summary   json.RawMessage
+	delta     json.RawMessage
+	parentOf  map[string]string
+	publicRow sqlc.Validation
+	failed    string
 }
 
 func newFakeStore() *fakeStore {
-	return &fakeStore{statuses: map[string]string{}, progress: map[string]string{}}
+	return &fakeStore{statuses: map[string]string{}, progress: map[string]string{}, parentOf: map[string]string{}}
 }
 
 func (f *fakeStore) CreateValidation(ctx context.Context, userID, idea, ideaContext, depth string) (sqlc.Validation, error) {
@@ -90,7 +93,7 @@ func (f *fakeStore) GetValidation(ctx context.Context, id, userID string) (sqlc.
 	return sqlc.Validation{}, nil
 }
 func (f *fakeStore) GetPublicValidation(ctx context.Context, id string) (sqlc.Validation, error) {
-	return sqlc.Validation{}, nil
+	return f.publicRow, nil
 }
 func (f *fakeStore) ListByUser(ctx context.Context, userID string, limit, offset int32) ([]sqlc.Validation, error) {
 	return nil, nil
@@ -127,11 +130,13 @@ func (f *fakeStore) InsertComparison(ctx context.Context, userID, aID, bID strin
 	return sqlc.Comparison{}, nil
 }
 
-func (f *fakeStore) UpdateValidationDelta(ctx context.Context, id string, delta json.RawMessage) error {
+func (f *fakeStore) SetParent(ctx context.Context, childID, parentID string) error {
+	f.parentOf[childID] = parentID
 	return nil
 }
 
-func (f *fakeStore) SetParent(ctx context.Context, childID, parentID string) error {
+func (f *fakeStore) UpdateValidationDelta(ctx context.Context, id string, delta json.RawMessage) error {
+	f.delta = delta
 	return nil
 }
 func (f *fakeStore) CountMonthlyBilledCalls(ctx context.Context) (int64, error) { return 0, nil }

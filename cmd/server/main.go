@@ -42,12 +42,12 @@ func main() {
 // userSync adapts validations.Store to the auth middleware's UserSyncer.
 type userSync struct{ store validations.Store }
 
-func (u userSync) UpsertUser(ctx context.Context, clerkID, email string) (string, error) {
+func (u userSync) UpsertUser(ctx context.Context, clerkID, email string) (auth.User, error) {
 	row, err := u.store.UpsertUser(ctx, clerkID, email)
 	if err != nil {
-		return "", err
+		return auth.User{}, err
 	}
-	return row.ID, nil
+	return auth.User{ID: row.ID, Subscription: row.Subscription}, nil
 }
 
 func run() error {

@@ -44,6 +44,9 @@ type DeltaDoc struct {
 // re-validation window into every evidence fetch, and writes the delta
 // document at completion.
 func (s *Service) revalidate(ctx context.Context, id string, job Job, opts RevalidationOpts) error {
+	if s.nowFunc == nil {
+		s.nowFunc = time.Now
+	}
 	src := reddit.NewTrackedSource(s.inner, s.cache, reddit.NewBudget(job.Depth), s.usage)
 
 	if err := s.store.UpdateStatus(ctx, id, StatusProcessing, StepResolvingCommunities); err != nil {

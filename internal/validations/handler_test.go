@@ -39,7 +39,7 @@ type handlerStore struct {
 }
 
 func newHandlerStore() *handlerStore {
-	return &handlerStore{rows: map[string]sqlc.Validation{}}
+	return &handlerStore{fakeStore: *newFakeStore(), rows: map[string]sqlc.Validation{}}
 }
 
 func (f *handlerStore) GetValidation(ctx context.Context, id, userID string) (sqlc.Validation, error) {
@@ -104,9 +104,9 @@ func newTestServer(store *handlerStore, cfg HandlerConfig) (*httptest.Server, *f
 // authUserSync adapts handlerStore to auth.UserSyncer (mirrors cmd/server).
 type authUserSync struct{ store *handlerStore }
 
-func (a authUserSync) UpsertUser(ctx context.Context, clerkID, email string) (string, error) {
+func (a authUserSync) UpsertUser(ctx context.Context, clerkID, email string) (auth.User, error) {
 	row, err := a.store.UpsertUser(ctx, clerkID, email)
-	return row.ID, err
+	return auth.User{ID: row.ID, Subscription: row.Subscription}, err
 }
 
 const (
