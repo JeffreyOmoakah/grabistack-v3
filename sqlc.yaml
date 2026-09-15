@@ -1,0 +1,12 @@
+version: "2"
+sql:
+  - engine: "postgresql"
+    # sqlc understands goose-format migrations (ignores Down sections).
+    schema: "internal/adapters/postgresql/migrations"
+    queries: "internal/adapters/postgresql/sqlc/queries.sql"
+    gen:
+      go:
+        package: "sqlc"
+        out: "internal/adapters/postgresql/sqlc"
+        sql_package: "pgx/v5"
+        emit_json_tags: true
