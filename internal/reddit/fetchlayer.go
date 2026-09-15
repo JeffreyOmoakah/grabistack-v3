@@ -28,6 +28,12 @@ type FetchLayerClient struct {
 
 // NewFetchLayerClient builds a client from cfg.
 func NewFetchLayerClient(cfg Config) *FetchLayerClient {
+	if cfg.BaseURL == "" {
+		cfg.BaseURL = "https://api.fetchlayer.dev/reddit" // same default as LoadConfig
+	}
+	if cfg.Timeout == 0 {
+		cfg.Timeout = 30 * time.Second
+	}
 	return &FetchLayerClient{
 		cfg:    cfg,
 		http:   &http.Client{Timeout: cfg.Timeout},

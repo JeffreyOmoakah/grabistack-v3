@@ -199,6 +199,9 @@ func TestPipeline_HappyPath_StepContract(t *testing.T) {
 	if summary.DemandSignal != "Strong" || summary.Verdict != "Market exists" {
 		t.Fatalf("summary fields lost: %+v", summary)
 	}
+	if summary.CreatedAt == "" {
+		t.Fatal("PublicReport.created_at must never be empty (frontend renders it)")
+	}
 	// Spending cluster must lead (PRD §3: strongest signal first).
 	if len(summary.EvidenceClusters) == 0 || summary.EvidenceClusters[0].Category != CatSpending {
 		t.Fatalf("spending cluster must lead, got %+v", summary.EvidenceClusters)

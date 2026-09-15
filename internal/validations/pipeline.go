@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/JeffreyOmoakah/grabistack-v3/internal/reddit"
 	"github.com/JeffreyOmoakah/grabistack-v3/pkg/llm"
@@ -30,7 +31,8 @@ type Service struct {
 	cache     reddit.CacheStore
 	usage     reddit.UsageRecorder
 	llm       LLM
-	MaxScored int // heuristic prefilter cap (PRD v3.1 §5 step 4; default 400)
+	MaxScored int              // heuristic prefilter cap (PRD v3.1 §5 step 4; default 400)
+	nowFunc   func() time.Time // injectable clock; nil means time.Now
 }
 
 // NewService wires the pipeline. cache and usage may be nil (e2e without a DB).
@@ -44,6 +46,9 @@ func NewService(store Store, inner reddit.Source, cache reddit.CacheStore, usage
 func (s *Service) Run(ctx context.Context, id, idea, ideaContext, depth string) error {
 	if s.MaxScored <= 0 {
 		s.MaxScored = 400
+	}
+	if s.nowFunc == nil {
+		s.nowFunc = time.Now
 	}
 
 	// Per-run budget from the tier: cache hits never consume it (INV-1),
@@ -445,6 +450,7 @@ func (s *Service) finishWithEvidence(ctx context.Context, id, idea string, queri
 		summary := Summary{
 			ValidationID:     id,
 			Idea:             idea,
+			CreatedAt:        s.nowFunc().UTC().Format(time.RFC3339),
 			DemandSignal:     narrative.DemandSignal,
 			TotalDiscussions: totalDiscussions,
 			EvidenceClusters: clusters,
@@ -468,6 +474,7 @@ func (s *Service) finishWithEvidence(ctx context.Context, id, idea string, queri
 	summary := Summary{
 		ValidationID:     id,
 		Idea:             idea,
+		CreatedAt:        s.nowFunc().UTC().Format(time.RFC3339),
 		DemandSignal:     "Limited",
 		TotalDiscussions: 0,
 		EvidenceClusters: clusters,

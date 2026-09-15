@@ -93,8 +93,12 @@ func main() {
 	store := validations.NewStore(pool)
 	dbStore := validations.NewDBStore(pool)
 
-	// FetchLayer + decorators.
-	flCfg := reddit.Config{APIKey: os.Getenv("FETCHLAYER_API_KEY"), Timeout: 30 * time.Second}
+	// FetchLayer + decorators (LoadConfig applies the default base URL).
+	flCfg, err := reddit.LoadConfig()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "e2e: fetchlayer config:", err)
+		os.Exit(1)
+	}
 	counter := &countingSource{calls: map[string]int{}}
 	fl := reddit.NewFetchLayerClient(flCfg)
 	counter.inner = fl
@@ -109,8 +113,13 @@ func main() {
 
 	svc := validations.NewService(store, counter, dbStore, dbStore, llmCounter)
 
-	// Create the row like the API would, then run synchronously.
-	row, err := store.CreateValidation(ctx, "e2e-local-user", idea, "", "deep")
+	// Create the user + row like the API would, then run synchronously.
+	user, err := store.UpsertUser(ctx, "e2e-local-user", "e2e@example.com")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "e2e: upsert user:", err)
+		os.Exit(1)
+	}
+	row, err := store.CreateValidation(ctx, user.ID, idea, "", "deep")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "e2e: create validation:", err)
 		os.Exit(1)
@@ -121,7 +130,7 @@ func main() {
 	}
 
 	// Report.
-	final, err := store.GetValidation(ctx, row.ID, "e2e-local-user")
+	final, err := store.GetValidation(ctx, row.ID, user.ID)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "e2e: read final row:", err)
 		os.Exit(1)
