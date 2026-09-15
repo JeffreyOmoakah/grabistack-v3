@@ -88,3 +88,9 @@ VALUES ($1, $2, $3, $4, $5, $6);
 -- Circuit breaker input: non-cached (billed) calls this calendar month.
 SELECT COUNT(*) FROM fetch_usage
 WHERE cached = FALSE AND created_at >= date_trunc('month', NOW());
+
+-- name: CountUsageByValidationCached :one
+SELECT COUNT(*) FROM fetch_usage WHERE validation_id = $1 AND cached = TRUE;
+
+-- name: CountUsageByValidationBlocked :one
+SELECT COUNT(*) FROM fetch_usage WHERE validation_id = $1 AND blocked = TRUE;

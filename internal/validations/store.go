@@ -33,6 +33,12 @@ type Store interface {
 	UpsertUser(ctx context.Context, clerkID, email string) (sqlc.User, error)
 }
 
+// NewPool opens the application connection pool. The schema is migrated at
+// server boot by goose; e2e assumes an already-migrated database.
+func NewPool(ctx context.Context, databaseURL string) (*pgxpool.Pool, error) {
+	return pgxpool.New(ctx, databaseURL)
+}
+
 // Store_ is the concrete sqlc-backed Store.
 type Store_ struct {
 	q *sqlc.Queries
@@ -160,4 +166,15 @@ func (d *DBStore) RecordFetchUsage(ctx context.Context, validationID, endpoint s
 		p.LatencyMs = pgtype.Int4{Int32: int32(latencyMs), Valid: true}
 	}
 	return d.q.InsertFetchUsage(ctx, p)
+}
+
+// Tallies returns cached and blocked call counts for one validation from
+// fetch_usage — the billing split the e2e cost report prints.
+func (d *DBStore) Tallies(ctx context.Context, validationID string) (cached, blocked int64, err error) {
+	cached, err = d.q.CountUsageByValidationCached(ctx, pgtype.Text{String: validationID, Valid: true})
+	if err != nil {
+		return 0, 0, err
+	}
+	blocked, err = d.q.CountUsageByValidationBlocked(ctx, pgtype.Text{String: validationID, Valid: true})
+	return cached, blocked, err
 }

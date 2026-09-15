@@ -24,6 +24,28 @@ func (q *Queries) CountMonthlyBilledCalls(ctx context.Context) (int64, error) {
 	return count, err
 }
 
+const countUsageByValidationBlocked = `-- name: CountUsageByValidationBlocked :one
+SELECT COUNT(*) FROM fetch_usage WHERE validation_id = $1 AND blocked = TRUE
+`
+
+func (q *Queries) CountUsageByValidationBlocked(ctx context.Context, validationID pgtype.Text) (int64, error) {
+	row := q.db.QueryRow(ctx, countUsageByValidationBlocked, validationID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countUsageByValidationCached = `-- name: CountUsageByValidationCached :one
+SELECT COUNT(*) FROM fetch_usage WHERE validation_id = $1 AND cached = TRUE
+`
+
+func (q *Queries) CountUsageByValidationCached(ctx context.Context, validationID pgtype.Text) (int64, error) {
+	row := q.db.QueryRow(ctx, countUsageByValidationCached, validationID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countValidationsByUser = `-- name: CountValidationsByUser :one
 SELECT COUNT(*) FROM validations WHERE user_id = $1
 `
