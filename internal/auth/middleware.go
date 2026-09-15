@@ -37,29 +37,17 @@ type UserSyncer interface {
 	UpsertUser(ctx context.Context, clerkID, email string) (User, error)
 }
 
-// Middleware returns the shared-secret gate. When sharedSecret is empty the
-// middleware is in dev mode: identity headers are still not trusted from the
-// client — a dev caller must send X-User-Id explicitly and gets a loud
-// warning; production always sets API_SHARED_SECRET.
+// Middleware returns the shared-secret gate. A missing sharedSecret is a
+// configuration failure, not a mode: every request is rejected with 503 so
+// a misconfigured deploy fails closed instead of silently trusting client
+// identity headers (security audit H-1). cmd/server refuses to boot without
+// API_SHARED_SECRET — this 503 path is defense in depth.
 func Middleware(sharedSecret string, users UserSyncer) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if sharedSecret == "" {
-				// Dev mode: require an explicit dev identity header and warn.
-				devID := r.Header.Get("X-Dev-User-Id")
-				if devID == "" {
-					writeError(w, http.StatusUnauthorized, "missing X-API-Key (dev mode: set API_SHARED_SECRET, or send X-Dev-User-Id)")
-					return
-				}
-				log.Println("auth: WARNING — running without API_SHARED_SECRET; dev identity accepted for", devID)
-				u, err := users.UpsertUser(r.Context(), devID, r.Header.Get("X-Dev-User-Email"))
-				if err != nil {
-					writeError(w, http.StatusInternalServerError, "user sync failed")
-					return
-				}
-				u.ClerkID = devID
-				u.Email = r.Header.Get("X-Dev-User-Email")
-				next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), userKey, &u)))
+				log.Println("auth: rejecting request — API_SHARED_SECRET is not configured")
+				writeError(w, http.StatusServiceUnavailable, "service misconfigured")
 				return
 			}
 

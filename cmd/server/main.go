@@ -58,7 +58,7 @@ func run() error {
 	}
 	sharedSecret := os.Getenv("API_SHARED_SECRET")
 	if sharedSecret == "" {
-		log.Println("server: WARNING — API_SHARED_SECRET is empty; dev identity mode is ON (X-Dev-User-Id header required per request)")
+		return errors.New("API_SHARED_SECRET is required (fail-closed auth, security audit H-1); generate one with: openssl rand -base64 32")
 	}
 	port := os.Getenv("PORT")
 	if port == "" {
