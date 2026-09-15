@@ -65,7 +65,7 @@ build:
 
 .PHONY: run
 run:
-	@set -a; . ./.env 2>/dev/null; set +a; go run ./cmd/server
+	set -a; . ./.env 2>/dev/null; set +a; go run -race ./cmd/server 2>&1
 
 # ---- Test / quality ----
 
