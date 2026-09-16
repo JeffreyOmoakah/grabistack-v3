@@ -76,14 +76,19 @@ export default function ComparePage() {
       return;
     }
     if (isLoaded && live) {
-      getDashboard(1).then((res) => {
-        const completed = res.validations.filter((v) => v.status === "completed");
-        setItems(completed);
-        if (completed.length >= 2) {
-          setAId(completed[0].id);
-          setBId(completed[1].id);
-        }
-      });
+      getDashboard(1)
+        .then((res) => {
+          const completed = res.validations.filter((v) => v.status === "completed");
+          setItems(completed);
+          if (completed.length >= 2) {
+            setAId(completed[0].id);
+            setBId(completed[1].id);
+          }
+        })
+        .catch(() => {
+          // API unreachable: items stay empty and the page shows its
+          // "Need two completed validations" state — no mock data in live mode.
+        });
     }
   }, [isLoaded, live]);
 
