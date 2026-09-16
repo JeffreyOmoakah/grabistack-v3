@@ -109,22 +109,26 @@ function MobileMenu() {
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
 
-  // Close on Escape or on pointer presses outside the menu + button.
+  // Close on Escape or on clicks outside the menu + button. Uses `click`
+  // rather than `pointerdown`: iOS Safari and older Android WebViews deliver
+  // tap-derived clicks reliably, while pointer events can be swallowed or
+  // arrive before the tap target is hit-tested on touch devices.
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") setOpen(false);
     };
-    const onPointerDown = (e: PointerEvent) => {
-      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+    const onClickOutside = (e: MouseEvent) => {
+      const target = e.target as Node | null;
+      if (containerRef.current && target && !containerRef.current.contains(target)) {
         setOpen(false);
       }
     };
     document.addEventListener("keydown", onKeyDown);
-    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("click", onClickOutside);
     return () => {
       document.removeEventListener("keydown", onKeyDown);
-      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("click", onClickOutside);
     };
   }, [open]);
 
