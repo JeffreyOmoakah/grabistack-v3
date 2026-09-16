@@ -1,5 +1,11 @@
-// Typed API client for the Go backend, with mock fallback (demo mode).
+// Typed API client for the Go backend, with mock fallback (demo mode ONLY).
 // Demo mode kicks in when Clerk keys are absent — every page still renders.
+//
+// IMPORTANT: in live mode (Clerk keys configured) API failures propagate to
+// the caller so the UI can show a real error. Fabricating mock rows or fake
+// validation IDs in live mode used to make the dashboard show seeded data and
+// validations "succeed" with no backend running — that fallback is now
+// strictly demo-only.
 //
 // Auth: the browser calls the same-origin Next.js proxy (/api/v1/*), which
 // reads the Clerk session server-side and injects X-User-Id / X-User-Email
@@ -78,7 +84,7 @@ async function apiFetch<T>(path: string, opts: FetchOptions = {}): Promise<T> {
     return (await res.json()) as T;
   } catch (err) {
     if (err instanceof ApiError) throw err;
-    // Network failure / timeout / DNS — surface as demo-mode trigger
+    // Network failure / timeout / DNS
     throw new ApiUnavailableError(`API unreachable at ${API_URL}`);
   } finally {
     clearTimeout(timer);
@@ -90,8 +96,9 @@ async function apiFetch<T>(path: string, opts: FetchOptions = {}): Promise<T> {
 export async function getMe(): Promise<Me> {
   try {
     return await apiFetch<Me>("/me");
-  } catch {
-    return mockMe;
+  } catch (err) {
+    if (isDemoMode()) return mockMe;
+    throw err;
   }
 }
 
@@ -102,7 +109,9 @@ export async function createValidation(idea: string, context: string): Promise<C
       body: { idea, context },
     });
   } catch (err) {
-    if (err instanceof ApiUnavailableError) {
+    // Demo-only: simulate an accepted validation when no backend exists.
+    // In live mode an unreachable API must surface, never fake success.
+    if (isDemoMode()) {
       const id = `val_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
       return { id, status: "pending", report_url: `/reports/${id}`, eta_seconds: 8 };
     }
@@ -114,9 +123,7 @@ export async function getValidationStatus(id: string): Promise<ValidationStatusR
   try {
     return await apiFetch<ValidationStatusResponse>(`/validations/${id}`);
   } catch (err) {
-    if (err instanceof ApiUnavailableError) {
-      return simulateStatus(id);
-    }
+    if (isDemoMode()) return simulateStatus(id);
     throw err;
   }
 }
@@ -124,8 +131,11 @@ export async function getValidationStatus(id: string): Promise<ValidationStatusR
 export async function getDashboard(page = 1): Promise<ListResponse> {
   try {
     return await apiFetch<ListResponse>(`/dashboard/validations?page=${page}`);
-  } catch {
-    return page === 1 ? mockDashboard : emptyPage(page);
+  } catch (err) {
+    // Demo-only: the seeded example list. Live mode must show the real
+    // dashboard — or a real error — never someone else's (fake) data.
+    if (isDemoMode()) return page === 1 ? mockDashboard : emptyPage(page);
+    throw err;
   }
 }
 
@@ -185,8 +195,11 @@ export async function createComparison(req: ComparisonRequest): Promise<Comparis
       method: "POST",
       body: req,
     });
-  } catch {
-    return { ...mockComparison, id: `cmp_${req.validation_a_id}_${req.validation_b_id}` };
+  } catch (err) {
+    if (isDemoMode()) {
+      return { ...mockComparison, id: `cmp_${req.validation_a_id}_${req.validation_b_id}` };
+    }
+    throw err;
   }
 }
 
@@ -202,7 +215,7 @@ function emptyPage(page: number): ListResponse {
   };
 }
 
-// Simulated pipeline for demo mode
+// Simulated pipeline for demo mode ONLY (never called in live mode).
 const SIM_STEP_MS = 1500;
 const SIM_STEPS = [
   "expanding_queries",
