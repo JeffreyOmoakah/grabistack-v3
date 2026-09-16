@@ -1,8 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
+  Button,
   ButtonLink,
   Container,
   DemandBadge,
@@ -16,20 +17,35 @@ export default function DashboardPage() {
   const [page, setPage] = useState(1);
   const [data, setData] = useState<ListResponse | null>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
+  const load = useCallback(() => {
     let alive = true;
     setLoading(true);
-    getDashboard(page).then((res) => {
-      if (alive) {
-        setData(res);
-        setLoading(false);
-      }
-    });
+    setError(null);
+    getDashboard(page)
+      .then((res) => {
+        if (alive) {
+          setData(res);
+          setLoading(false);
+        }
+      })
+      .catch((err: unknown) => {
+        if (alive) {
+          setError(
+            err instanceof Error
+              ? err.message
+              : "Something went wrong loading your validations."
+          );
+          setLoading(false);
+        }
+      });
     return () => {
       alive = false;
     };
   }, [page]);
+
+  useEffect(() => load(), [load]);
 
   return (
     <main className="min-h-screen bg-cream-wash">
@@ -49,6 +65,8 @@ export default function DashboardPage() {
         <div className="overflow-hidden rounded-xl border border-hairline bg-canvas-white">
           {loading && !data ? (
             <div className="p-10 text-center text-body-sm text-ash">Loading…</div>
+          ) : error ? (
+            <ApiErrorState message={error} onRetry={load} />
           ) : !data || data.validations.length === 0 ? (
             <EmptyState />
           ) : (
@@ -123,6 +141,24 @@ export default function DashboardPage() {
         </p>
       </Container>
     </main>
+  );
+}
+
+function ApiErrorState({ message, onRetry }: { message: string; onRetry: () => void }) {
+  return (
+    <div className="flex flex-col items-center gap-4 p-14 text-center">
+      <span className="flex h-14 w-14 items-center justify-center rounded-xl bg-petal-pink text-2xl">
+        ⚠️
+      </span>
+      <h2 className="text-subheading">Can&apos;t reach the API</h2>
+      <p className="text-body-sm max-w-[420px] text-ash">
+        {message} — your validations can&apos;t load until the backend is
+        reachable. Check that the Go server is running, then retry.
+      </p>
+      <Button variant="neutral" onClick={onRetry}>
+        Retry
+      </Button>
+    </div>
   );
 }
 
