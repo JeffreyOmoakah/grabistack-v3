@@ -1,3 +1,31 @@
+/**
+ * Grabistack identity — "stacked evidence + spark".
+ *
+ * The mark is three stacked layers (the evidence stack pulled from Reddit)
+ * on the petal-pink tile. The top layer is phoenix orange and lifted
+ * up-right: the spark of signal rising off the pile. Drawn as a real SVG
+ * (not positioned spans) so it stays crisp at any size and can be exported
+ * as the favicon (src/app/icon.svg — keep the two in sync).
+ */
+
+export function LogoMark({ size = 24 }: { size?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 32 32"
+      fill="none"
+      aria-hidden
+      focusable="false"
+    >
+      <rect width="32" height="32" rx="8" fill="#FFD7F0" />
+      <rect x="9" y="6" width="16" height="4.5" rx="2.25" fill="#E8400D" />
+      <rect x="7" y="13.75" width="18" height="4.5" rx="2.25" fill="#111111" />
+      <rect x="7" y="21.5" width="12" height="4.5" rx="2.25" fill="#111111" />
+    </svg>
+  );
+}
+
 export function Logo({ dark = false }: { dark?: boolean }) {
   return (
     <span
@@ -5,25 +33,8 @@ export function Logo({ dark = false }: { dark?: boolean }) {
         dark ? "bg-ink text-canvas-white" : "bg-canvas-white text-ink shadow-subtle"
       }`}
     >
-      <Mark />
+      <LogoMark />
       <span className="text-body-sm font-medium tracking-tight">Grabistack</span>
-    </span>
-  );
-}
-
-function Mark() {
-  // Stacked-evidence mark: three offset bars with an orange spark
-  return (
-    <span className="relative inline-flex h-6 w-6 items-center justify-center rounded-md bg-petal-pink">
-      <span className="absolute h-[3px] w-3.5 rounded-full bg-ink" style={{ top: 6 }} />
-      <span
-        className="absolute h-[3px] w-3.5 rounded-full bg-ink"
-        style={{ top: 10, left: 9 }}
-      />
-      <span
-        className="absolute h-[3px] w-2.5 rounded-full bg-phoenix-orange"
-        style={{ top: 14 }}
-      />
     </span>
   );
 }

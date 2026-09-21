@@ -6,7 +6,13 @@ import { isDemoMode } from "@/lib/demo-mode";
 
 export const metadata: Metadata = { title: "Create account" };
 
-export default function SignUpPage() {
+export default async function SignUpPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ email?: string }>;
+}) {
+  const { email } = await searchParams;
+
   return (
     <main className="flex min-h-screen flex-col items-center justify-center gap-8 bg-cream-wash p-6">
       <Logo />
@@ -26,7 +32,11 @@ export default function SignUpPage() {
             </a>
           </div>
         ) : (
-          <SignUp />
+          <SignUp
+            /* Email arrives from the landing-page hero form (?email=…):
+               prefill the sign-up field so the user doesn't retype it. */
+            initialValues={email ? { emailAddress: email } : undefined}
+          />
         )}
       </Container>
     </main>
