@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { ButtonLink, Container } from "@/components/ui";
+import { AppHeader } from "@/components/AppHeader";
 import { StepProgress } from "@/components/evidence";
 import { getValidationStatus } from "@/lib/api";
 import type { ValidationStatusResponse } from "@/lib/types";
@@ -65,8 +66,10 @@ export default function ValidationStatusPage() {
   }, [phase, id, router]);
 
   return (
-    <main className="min-h-screen bg-cream-wash">
-      <Container className="flex max-w-[680px] flex-col gap-8 py-16">
+    <>
+      <AppHeader />
+      <main className="min-h-screen bg-cream-wash">
+      <Container className="flex max-w-[680px] flex-col gap-8 py-10 sm:py-16">
         <div>
           <p className="text-eyebrow font-medium uppercase">Validation</p>
           <h1 className="text-heading-sm mt-2 text-balance">
@@ -124,5 +127,6 @@ export default function ValidationStatusPage() {
         </p>
       </Container>
     </main>
+    </>
   );
 }

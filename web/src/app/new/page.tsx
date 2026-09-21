@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { Button, Container, Textarea, Input } from "@/components/ui";
+import { AppHeader } from "@/components/AppHeader";
 import { createValidation, ApiError } from "@/lib/api";
 
 const EXAMPLES = [
@@ -37,8 +38,10 @@ export default function NewValidationPage() {
   }
 
   return (
-    <main className="min-h-screen bg-cream-wash">
-      <Container className="flex max-w-[720px] flex-col gap-8 py-16">
+    <>
+      <AppHeader />
+      <main className="min-h-screen bg-cream-wash">
+      <Container className="flex max-w-[720px] flex-col gap-8 py-10 sm:py-16">
         <div>
           <p className="text-eyebrow font-medium uppercase">New validation</p>
           <h1 className="text-heading-sm mt-2 text-balance">
@@ -118,5 +121,6 @@ export default function NewValidationPage() {
         </div>
       </Container>
     </main>
+    </>
   );
 }
