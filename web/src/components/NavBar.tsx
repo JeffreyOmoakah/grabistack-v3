@@ -104,48 +104,66 @@ export function NavBar() {
 }
 
 // Mobile navigation: the inline nav links are hidden below md, so they
-// need their own surface. Renders as a hamburger + dropdown panel.
+// need their own surface. Renders as a real, visible button (bordered pill,
+// ≥44px touch target, pressed state) plus a dropdown panel.
 function MobileMenu() {
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
 
-  // Close on Escape or on clicks outside the menu + button. Uses `click`
-  // rather than `pointerdown`: iOS Safari and older Android WebViews deliver
-  // tap-derived clicks reliably, while pointer events can be swallowed or
-  // arrive before the tap target is hit-tested on touch devices.
+  // Close on Escape or when a pointer goes down outside the whole widget.
+  // pointerdown (not click) is the reliable signal on iOS Safari and older
+  // Android WebViews, where tap-derived clicks can arrive late or be
+  // swallowed. The toggle button is excluded via contains() so the opening
+  // tap can't instantly close the menu; it toggles itself via onClick.
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") setOpen(false);
     };
-    const onClickOutside = (e: MouseEvent) => {
+    const onPointerDownOutside = (e: PointerEvent) => {
       const target = e.target as Node | null;
-      if (containerRef.current && target && !containerRef.current.contains(target)) {
+      if (
+        containerRef.current &&
+        target &&
+        !containerRef.current.contains(target) &&
+        !buttonRef.current?.contains(target)
+      ) {
         setOpen(false);
       }
     };
     document.addEventListener("keydown", onKeyDown);
-    document.addEventListener("click", onClickOutside);
+    document.addEventListener("pointerdown", onPointerDownOutside, true);
     return () => {
       document.removeEventListener("keydown", onKeyDown);
-      document.removeEventListener("click", onClickOutside);
+      document.removeEventListener("pointerdown", onPointerDownOutside, true);
     };
   }, [open]);
 
   return (
-    <div ref={containerRef} className="md:hidden">
+    <div ref={containerRef} className="relative md:hidden">
       <button
+        ref={buttonRef}
         type="button"
         aria-label={open ? "Close menu" : "Open menu"}
         aria-expanded={open}
+        aria-haspopup="menu"
+        aria-controls="mobile-menu"
         onClick={() => setOpen((v) => !v)}
-        className="inline-flex h-10 w-10 items-center justify-center rounded-lg text-ink transition-colors hover:bg-cream-wash"
+        className={`inline-flex h-11 w-11 cursor-pointer items-center justify-center rounded-full border transition-colors duration-150 active:scale-95 ${
+          open
+            ? "border-ink/20 bg-ink text-canvas-white"
+            : "border-hairline bg-canvas-white text-ink shadow-subtle hover:bg-cream-wash"
+        }`}
       >
         <HamburgerIcon open={open} />
       </button>
       {open && (
-        <nav className="absolute left-0 right-0 top-[62px] z-50 border-b border-hairline bg-canvas-white shadow-raised">
-          <div className="mx-auto flex max-w-[1200px] flex-col gap-1 px-5 py-4">
+        <nav
+          id="mobile-menu"
+          className="absolute right-0 top-[54px] z-50 w-64 max-w-[calc(100vw-40px)] rounded-xl border border-hairline bg-canvas-white p-2 shadow-raised"
+        >
+          <div className="flex flex-col gap-1">
             <Link
               href="/#how-it-works"
               onClick={() => setOpen(false)}
