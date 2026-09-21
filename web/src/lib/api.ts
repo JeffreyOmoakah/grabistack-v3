@@ -37,7 +37,7 @@ const API_URL = "/api/v1";
 // public report endpoint needs no identity headers, so server components can
 // call the Go API directly.
 const SERVER_API_URL = (
-  process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080"
+  process.env.API_URL || "http://localhost:8080"
 ).replace(/\/$/, "");
 
 const TIMEOUT_MS = 6000;

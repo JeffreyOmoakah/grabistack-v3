@@ -16,7 +16,7 @@ import type { NextRequest } from "next/server";
  * are enforced here because the Go backend validates payloads.
  */
 
-const API_URL = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080").replace(
+const API_URL = (process.env.API_URL || "http://localhost:8080").replace(
   /\/$/,
   ""
 );
