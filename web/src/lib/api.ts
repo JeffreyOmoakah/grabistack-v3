@@ -37,7 +37,7 @@ const API_URL = "/api/v1";
 // public report endpoint needs no identity headers, so server components can
 // call the Go API directly.
 const SERVER_API_URL = (
-  process.env.API_URL || "http://localhost:8080"
+  "https://grabistack-v3.onrender.com"
 ).replace(/\/$/, "");
 
 const TIMEOUT_MS = 6000;
