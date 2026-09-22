@@ -24,7 +24,14 @@ const API_URL = ("https://grabistack-v3.onrender.com").replace(
 // Server-only shared secret — never NEXT_PUBLIC_*, never shipped to the client.
 const API_SHARED_SECRET = process.env.API_SHARED_SECRET ?? "";
 
-// Hop-by-hop headers that must not be forwarded.
+// Hop-by-hop headers that must not be forwarded. "content-encoding" is in
+// this set on purpose: the upstream transport (undici in the Next server)
+// transparently decompresses gzip/br bodies before we read them, but keeps
+// the header on the response. Forwarding it alongside the DECODED bytes makes
+// the browser attempt to gunzip plain JSON and fail with
+// net::ERR_CONTENT_DECODING_FAILED — which the client then reports as a
+// phantom "API unreachable". We pass raw decoded bytes, so the encoding
+// header (and content-length, already below) must not travel on.
 const HOP_BY_HOP = new Set([
   "connection",
   "keep-alive",
@@ -36,6 +43,7 @@ const HOP_BY_HOP = new Set([
   "trailer",
   "host",
   "content-length",
+  "content-encoding",
 ]);
 
 const NO_STORE_HEADERS: Record<string, string> = {
