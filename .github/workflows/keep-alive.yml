@@ -1,0 +1,55 @@
+# Keep the free-tier Render instance warm.
+#
+# Render's free web services spin down after ~15 minutes of inactivity, and
+# the next request then waits out a 20–60s cold boot (the frontend has a
+# dedicated "can't reach the API" error state for exactly this). This workflow
+# pings /healthz every 10 minutes so the instance never stays idle long
+# enough to sleep.
+#
+# Cost note: Actions minutes are free on public repos. On private repos each
+# run bills a 1-minute minimum (~4.4k minutes/month at this cadence) — dial
+# the cron back to */15 or */30 if that matters.
+
+name: keep-alive
+
+on:
+  schedule:
+    # Every 10 minutes. GitHub cron can drift a few minutes late under load —
+    # still comfortably inside Render's 15-minute idle window.
+    - cron: "*/10 * * * *"
+  workflow_dispatch: {} # manual kick — also handy for waking the service on demand
+
+concurrency:
+  group: keep-alive
+  cancel-in-progress: true
+
+permissions: {} # pure outbound ping; no repo access needed
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Ping health endpoints
+        env:
+          # One URL per line — add more endpoints here if needed.
+          URLS: |
+            https://grabistack-v3.onrender.com/healthz
+        run: |
+          set -euo pipefail
+          failed=0
+          while IFS= read -r url; do
+            [ -n "$url" ] || continue
+            code=$(curl -sS -o /dev/null -w '%{http_code}' \
+              --max-time 60 --retry 1 --retry-all-errors "$url") || {
+              echo "FAIL $url (curl error)"
+              failed=1
+              continue
+            }
+            echo "$code $url"
+            case "$code" in
+              2??) ;;
+              *) echo "FAIL $url (HTTP $code)"; failed=1 ;;
+            esac
+          done <<< "$URLS"
+          exit $failed
