@@ -40,7 +40,27 @@ const SERVER_API_URL = (
   "https://grabistack-v3.onrender.com"
 ).replace(/\/$/, "");
 
-const TIMEOUT_MS = 6000;
+// 30s: the backend lives on Render's free tier, which spins the service down
+// after ~15 min idle. The first request after that cold-boots it and can take
+// tens of seconds — a short timeout here turned every cold start into a
+// phantom "API unreachable" on the dashboard.
+const TIMEOUT_MS = 30000;
+
+// One automatic retry for idempotent GETs when the failure is network-level
+// (ApiUnavailableError): covers the tail of a cold start and blips on the
+// Render→Next hop. POSTs are never retried — a retry after a slow-but-
+// successful request would submit duplicate validations.
+const RETRY_DELAY_MS = 2000;
+
+async function withRetry<T>(fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (err) {
+    if (!(err instanceof ApiUnavailableError)) throw err;
+    await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS));
+    return fn();
+  }
+}
 
 export class ApiError extends Error {
   status: number;
@@ -95,7 +115,7 @@ async function apiFetch<T>(path: string, opts: FetchOptions = {}): Promise<T> {
 
 export async function getMe(): Promise<Me> {
   try {
-    return await apiFetch<Me>("/me");
+    return await withRetry(() => apiFetch<Me>("/me"));
   } catch (err) {
     if (isDemoMode()) return mockMe;
     throw err;
@@ -121,7 +141,7 @@ export async function createValidation(idea: string, context: string): Promise<C
 
 export async function getValidationStatus(id: string): Promise<ValidationStatusResponse> {
   try {
-    return await apiFetch<ValidationStatusResponse>(`/validations/${id}`);
+    return await withRetry(() => apiFetch<ValidationStatusResponse>(`/validations/${id}`));
   } catch (err) {
     if (isDemoMode()) return simulateStatus(id);
     throw err;
@@ -130,7 +150,9 @@ export async function getValidationStatus(id: string): Promise<ValidationStatusR
 
 export async function getDashboard(page = 1): Promise<ListResponse> {
   try {
-    return await apiFetch<ListResponse>(`/dashboard/validations?page=${page}`);
+    return await withRetry(() =>
+      apiFetch<ListResponse>(`/dashboard/validations?page=${page}`)
+    );
   } catch (err) {
     // Demo-only: the seeded example list. Live mode must show the real
     // dashboard — or a real error — never someone else's (fake) data.
@@ -185,8 +207,8 @@ export async function getPublicReport(id: string): Promise<PublicReport> {
     }
   }
 
-  // Client path: same-origin proxy as usual.
-  return apiFetch<PublicReport>(`/validations/${id}/report`);
+  // Client path: same-origin proxy as usual. GET is idempotent → retryable.
+  return withRetry(() => apiFetch<PublicReport>(`/validations/${id}/report`));
 }
 
 export async function createComparison(req: ComparisonRequest): Promise<ComparisonResponse> {

@@ -158,9 +158,10 @@ export default function DashboardPage() {
 }
 
 function ApiErrorState({ message, onRetry }: { message: string; onRetry: () => void }) {
-  // 502 is what the /api/v1 proxy returns when it can't reach the Go API —
-  // i.e. the backend isn't running. Give that case its own, actionable copy
-  // instead of the generic "check the server" message.
+  // "unreachable" is what lib/api.ts throws on network failure / timeout; 502
+  // is what the /api/v1 proxy returns when it can't reach the Go API. Both
+  // mean the backend wasn't reachable in time — give that case its own,
+  // actionable copy instead of the generic "check the server" message.
   const backendDown = message.includes("unreachable") || message.includes("502");
 
   return (
@@ -172,17 +173,24 @@ function ApiErrorState({ message, onRetry }: { message: string; onRetry: () => v
       {backendDown ? (
         <>
           <p className="text-body-sm max-w-[440px] text-ash">
-            The Go backend isn&apos;t responding at <code className="text-ink">/api/v1</code>.
-            Start the stack, then retry:
+            The backend at <code className="text-ink">grabistack-v3.onrender.com</code>{" "}
+            didn&apos;t respond in time. On Render&apos;s free tier it sleeps after
+            ~15 minutes idle and can take up to a minute to wake up.
           </p>
           <ol className="text-body-sm max-w-[440px] list-decimal space-y-1.5 rounded-xl bg-cream-wash px-5 py-4 text-left text-ash">
+            <li>Wait ~30 seconds while the service wakes up</li>
+            <li>Hit retry — the first request warms it, the second usually lands</li>
             <li>
-              <code className="text-ink">make db-up</code> — start Postgres
+              Still stuck? Check the service status in the{" "}
+              <a
+                href="https://dashboard.render.com"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="underline"
+              >
+                Render dashboard
+              </a>
             </li>
-            <li>
-              <code className="text-ink">make run</code> — start the Go API on :8080
-            </li>
-            <li>Reload this page</li>
           </ol>
         </>
       ) : (
