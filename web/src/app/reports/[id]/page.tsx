@@ -36,6 +36,15 @@ export default async function ReportPage({ params }: Params) {
     notFound();
   }
 
+  // The Go API normally guarantees arrays, but rows persisted by older
+  // builds can carry JSON null for the list fields (nil slices marshal as
+  // null — that crashed this page with a 500). Default here so a malformed
+  // or stale payload can never break SSR again.
+  report.key_findings ??= [];
+  report.spending_evidence ??= [];
+  report.pain_points ??= [];
+  report.evidence_clusters ??= [];
+
   const spendable = report.spending_evidence.length > 0;
   // The seeded showcase report has no backing user session; its secondary
   // CTA points at the public compare experience instead of a private
