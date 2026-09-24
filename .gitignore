@@ -1,22 +1,9 @@
-# Local secrets and agent config — never commit.
+# Brag skill: install brag + design tokens
+# Brag skill: vendor area (ffmpeg, brag repo tarball) + skill install + video output
+.freebuff/vendor/
+.opencode/skills/
+brag-output/
+.DS_store
 .env
-.env.*
-!.env.example
+.freebuff
 opencode.json
-.DS_Store
-.freebuff/
-
-# Build artifacts and logs
-/grabistack-server
-*.log
-
-# Frontend: dependencies, build cache, local-only env (secrets live here)
-web/node_modules/
-web/.next/
-web/.env*.local
-web/tsconfig.tsbuildinfo
-web/.turbo/
-
-# Go
-*.test
-coverage.out
