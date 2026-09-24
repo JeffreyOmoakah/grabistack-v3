@@ -260,7 +260,9 @@ func (s *Service) finishRevalidation(ctx context.Context, id string, job Job, op
 			return fmt.Errorf("pipeline: persist revalidation report: %w", err)
 		}
 	} else {
-		// Cold re-check: honest zero-evidence report.
+		// Cold re-check: honest zero-evidence report. Non-nil empty slices
+		// so the stored document never carries JSON null arrays (see
+		// pipeline.go cold case — null crashed the /reports page).
 		summary := Summary{
 			ValidationID:     id,
 			Idea:             job.Idea,
@@ -270,6 +272,9 @@ func (s *Service) finishRevalidation(ctx context.Context, id string, job Job, op
 			EvidenceClusters: clusters,
 			AISummary:        "No new discussions were found since the previous validation within the search window.",
 			Verdict:          "No new signal — the evidence landscape has not changed since the last check.",
+			KeyFindings:      []string{},
+			SpendingEvidence: []string{},
+			PainPoints:       []string{},
 		}
 		resultJSON, _ := json.Marshal(ResultDoc{Queries: opts.ParentQueries, Subreddits: opts.ParentSubs, Partial: partial})
 		summaryJSON, _ := json.Marshal(summary)

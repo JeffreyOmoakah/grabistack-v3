@@ -373,7 +373,26 @@ func (h *Handlers) publicReport(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// The stored Summary already carries validation_id/idea/clusters/etc.
-	writeJSON(w, http.StatusOK, json.RawMessage(row.Summary))
+	// Re-marshal through the typed struct (not verbatim): rows persisted by
+	// older builds can carry nil slices as JSON null (cold-case reports did
+	// exactly that), and the frontend calls .length/.map on these fields —
+	// null crashed /reports/[id] with a 500. Normalizing to empty arrays
+	// heals already-stored rows with no data migration.
+	var summary Summary
+	if err := json.Unmarshal(row.Summary, &summary); err != nil {
+		writeErr(w, http.StatusInternalServerError, "corrupt report")
+		return
+	}
+	if summary.KeyFindings == nil {
+		summary.KeyFindings = []string{}
+	}
+	if summary.SpendingEvidence == nil {
+		summary.SpendingEvidence = []string{}
+	}
+	if summary.PainPoints == nil {
+		summary.PainPoints = []string{}
+	}
+	writeJSON(w, http.StatusOK, summary)
 }
 
 // ---- GET /v1/dashboard/validations ----

@@ -470,7 +470,9 @@ func (s *Service) finishWithEvidence(ctx context.Context, id, idea string, queri
 		return nil
 	}
 
-	// Cold case: no evidence at all. Honest empty report (PRD §8).
+	// Cold case: no evidence at all. Honest empty report (PRD §8). The
+	// list fields must be non-nil empty slices: nil marshals as JSON null,
+	// and the frontend calls .length/.map on them (null crashed /reports).
 	summary := Summary{
 		ValidationID:     id,
 		Idea:             idea,
@@ -480,6 +482,9 @@ func (s *Service) finishWithEvidence(ctx context.Context, id, idea string, queri
 		EvidenceClusters: clusters,
 		AISummary:        "No relevant Reddit discussions were found for this idea within the search budget. This usually means the space is very niche, or the idea is phrased in terms the community does not use. Try broadening the idea.",
 		Verdict:          "Limited signal — broaden the idea or target a more active problem space",
+		KeyFindings:      []string{},
+		SpendingEvidence: []string{},
+		PainPoints:       []string{},
 	}
 	resultJSON, _ := json.Marshal(ResultDoc{Queries: queries, Subreddits: subreddits, Partial: partial})
 	summaryJSON, _ := json.Marshal(summary)

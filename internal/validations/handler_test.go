@@ -356,6 +356,44 @@ func TestPublicReport_Incomplete_Is404(t *testing.T) {
 	}
 }
 
+// Older builds persisted cold-case reports with nil slices, which Go
+// marshals as JSON null. The frontend calls .length/.map on these fields,
+// so the endpoint must normalize nulls to [] — healing already-stored rows
+// without a migration (live regression: /reports 500'd on null arrays).
+func TestPublicReport_NullArrays_NormalizedToEmpty(t *testing.T) {
+	store := newHandlerStore()
+	store.rows["val_null"] = sqlc.Validation{
+		ID: "val_null", UserID: userID, Status: "completed",
+		Summary:   []byte(`{"validation_id":"val_null","idea":"x","demand_signal":"Limited","total_discussions":0,"evidence_clusters":[],"ai_summary":"No relevant Reddit discussions were found for this idea within the search budget.","verdict":"Limited signal","key_findings":null,"spending_evidence":null,"pain_points":null,"created_at":"2026-09-24T09:05:21Z"}`),
+		CreatedAt: pgTimeNow(),
+	}
+	srv, _ := newTestServer(store, HandlerConfig{FreeDailyLimit: 1})
+	defer srv.Close()
+
+	res, err := http.Get(srv.URL + "/v1/validations/val_null/report")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("null-array summary must still serve 200, got %d", res.StatusCode)
+	}
+
+	var body map[string]any
+	if err := json.NewDecoder(res.Body).Decode(&body); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"key_findings", "spending_evidence", "pain_points"} {
+		arr, ok := body[key].([]any)
+		if !ok {
+			t.Fatalf("%q must be a JSON array (not null/%T), got %v", key, body[key], body[key])
+		}
+		if len(arr) != 0 {
+			t.Fatalf("%q must normalize to empty for a cold-case report, got %v", key, arr)
+		}
+	}
+}
+
 func TestAuth_WrongOrMissingKey_401(t *testing.T) {
 	store := newHandlerStore()
 	srv, _ := newTestServer(store, HandlerConfig{FreeDailyLimit: 1})
